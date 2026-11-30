@@ -138,6 +138,13 @@ Each cell `lasso.bias{p}` must have **9 elements** (convertible to `1 × 9`).
 | `lasso.phaseIds` | Vector (length `nPhases`) | `0 : (nPhases-1)` |
 | `lasso.featureNames` | Cell array `26 × 1` or `1 × 26` of `char` | *(none)* |
 | `lasso.muscleNames` | Cell array `9 × 1` or `1 × 9` of `char` | *(none)* |
+| `lasso.parameterBounds` | `1 × 2` double, e.g. `[-5,5]` | *(unbounded legacy artifact)* |
+| `lasso.penaltyMatrix` | `26 × 9` matrix, or per-group cell array of matrices | *(all ones)* |
+
+`parameterBounds` records the hard box applied during identification and is
+validated when present.  `penaltyMatrix` (`Q`) records the soft adaptive-L1
+prior used for structure selection.  It does not change the runtime model or
+the final unpenalised refit; a finite `Q` is not a structural-zero mask.
 
 > **Ignored metadata.** `results/lasso_controller_result_moco_consensus.mat`
 > additionally stores `lasso.identification` and `lasso.stability` (multi-seed

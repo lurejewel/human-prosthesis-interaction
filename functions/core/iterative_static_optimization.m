@@ -14,7 +14,7 @@ function a_opt = iterative_static_optimization(projName, initPose, dofNames, ...
 %   projName      - model base name (e.g. 'human0714')
 %   initPose      - 18×1 double, initial kinematics [Q; U] for all 9 DOF
 %   dofNames      - 9×1 cell of char, coordinate names matching initPose
-%   tauTarget     - nCoords×1 double, net joint moments from UN.sto
+%   tauTarget     - nCoords×1 double, net joint moments from the initial-state .sto
 %   tauLimit      - nCoords×1 double, knee limit-force torques (0 elsewhere)
 %   soCoordNames  - nCoords×1 cell of char, coordinates to match
 %

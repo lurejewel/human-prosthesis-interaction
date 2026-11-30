@@ -1,4 +1,4 @@
-function [initPara, reflexParamMap, reflexTemplate] = ...
+function [initPara, reflexParamMap, reflexTemplate, initStatePath] = ...
     load_lasso_reflex_controller(lassoMatFile)
 % Name: load_lasso_reflex_controller
 % Description: Load and validate a LASSO-informed sparse linear phase
@@ -22,6 +22,9 @@ function [initPara, reflexParamMap, reflexTemplate] = ...
 %   initPara       – N×1 column vector of optimizable parameters
 %   reflexParamMap – struct describing the flat-vector layout
 %   reflexTemplate – struct with masks, phase IDs, and metadata
+%   initStatePath  – path to the per-experiment initial-state .sto packed
+%                    by the LASSO identification (lasso.initStatePath);
+%                    '' for legacy files that predate this field
 
 %% ---- load and resolve variable ----
 vars = whos('-file', lassoMatFile);
@@ -74,6 +77,9 @@ reflexTemplate.nFeatures       = 26;
 reflexTemplate.nMusclesPerSide = 9;
 reflexTemplate.nPhases         = nPhases;
 reflexTemplate.phaseIds        = lasso.phaseIds(:).';
+if isfield(lasso, 'parameterBounds')
+    reflexTemplate.parameterBounds = lasso.parameterBounds;
+end
 
 if useGrouped
     % ---- grouped format: expand group masks to per-phase masks ----
@@ -124,6 +130,9 @@ reflexParamMap.nFeatures       = 26;
 reflexParamMap.nMusclesPerSide = 9;
 reflexParamMap.nPhases         = nPhases;
 reflexParamMap.phaseIds        = lasso.phaseIds(:).';
+if isfield(lasso, 'parameterBounds')
+    reflexParamMap.parameterBounds = lasso.parameterBounds;
+end
 reflexParamMap.phases          = [];
 
 initPara = [];
@@ -159,6 +168,15 @@ if useGrouped
         if any(nonzeroOutsideMask)
             error('Group %d (%s): beta has non-zero entries where mask is false.', ...
                 g, grp.label);
+        end
+        if isfield(lasso, 'parameterBounds')
+            bounds = lasso.parameterBounds;
+            tol = 1e-7 * max(1, max(abs(bounds)));
+            if any(betaMat(:) < bounds(1)-tol | betaMat(:) > bounds(2)+tol) || ...
+                    any(biasVec < bounds(1)-tol | biasVec > bounds(2)+tol)
+                error('Group %d (%s): parameters exceed declared bounds [%g, %g].', ...
+                    g, grp.label, bounds(1), bounds(2));
+            end
         end
 
         betaLinIdx = find(maskMat);
@@ -232,6 +250,13 @@ end
 
 reflexParamMap.totalLen = numel(initPara);
 initPara = initPara(:);  % column vector
+
+%% ---- per-experiment initial-state path (optional metadata) ----
+if isfield(lasso, 'initStatePath') && ~isempty(lasso.initStatePath)
+    initStatePath = lasso.initStatePath;
+else
+    initStatePath = '';
+end
 
 %% ---- print summary (once, not inside optimisation) ----
 if useGrouped

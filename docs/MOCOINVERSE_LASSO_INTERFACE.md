@@ -124,8 +124,16 @@ Adaptive_LASSO_MocoInverse
 ```text
 results/lasso_controller_result_moco.mat
 results/lasso_moco_fit_diagnostics.mat
+results/lasso_sparsity_knee.png
 Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse.log
 ```
+
+这一步是**全量数据辨识**，不需要先运行 stability selection。每个 muscle/phase
+独立选择 lambda path 的 knee。beta 和 bias 使用 `[-5,5]` 硬边界。惩罚矩阵
+`Q` 的尺寸和索引由 `ds.muscleNames` 与特征布局推导（当前模型为 `26×9`），
+使用自身长度/力反馈 1、其余允许反馈 2、非关联关节角度/速度 10。
+`Q` 只改变结构选择的惩罚强度，不是硬掩码，也不进入最终无惩罚 refit。
+脚本结束时会打印全部选中 gain 与 bias，并在膝点图中标出实际 `selectedIdx`。
 
 `lasso_controller_result_moco.mat` 的 `lasso` 变量与旧格式相同（grouped v2），
 `load_lasso_reflex_controller.m` 可直接读取。把

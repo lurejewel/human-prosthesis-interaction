@@ -69,6 +69,39 @@ p = size(X, 2);
 if numel(y) ~= n
     error('sgl_fit:BadResponseSize', 'y must have %d rows to match X.', n);
 end
+if ~(isnumeric(lambda2) && (isscalar(lambda2) || numel(lambda2) == p) && ...
+        all(isfinite(lambda2(:))) && all(lambda2(:) >= 0))
+    error('sgl_fit:BadLambda2', 'lambda2 must be nonnegative, scalar or one value per feature.');
+end
+lambda2Vec = lambda2(:);
+if isscalar(lambda2Vec)
+    lambda2Vec = repmat(lambda2Vec, p, 1);
+end
+
+betaLower = opts.betaLower;
+betaUpper = opts.betaUpper;
+if isempty(betaLower), betaLower = -inf(p, 1); end
+if isempty(betaUpper), betaUpper =  inf(p, 1); end
+if isscalar(betaLower), betaLower = repmat(betaLower, p, 1); end
+if isscalar(betaUpper), betaUpper = repmat(betaUpper, p, 1); end
+if numel(betaLower) ~= p || numel(betaUpper) ~= p || ...
+        any(betaLower(:) > betaUpper(:))
+    error('sgl_fit:BadBetaBounds', 'Beta bounds must be scalar or p-vectors with lower <= upper.');
+end
+betaLower = betaLower(:);
+betaUpper = betaUpper(:);
+if isempty(opts.interceptLower), opts.interceptLower = -inf; end
+if isempty(opts.interceptUpper), opts.interceptUpper =  inf; end
+if ~isscalar(opts.interceptLower) || ~isscalar(opts.interceptUpper) || ...
+        opts.interceptLower > opts.interceptUpper
+    error('sgl_fit:BadInterceptBounds', 'Intercept bounds must be scalars with lower <= upper.');
+end
+hasBoxBounds = any(isfinite([betaLower; betaUpper; ...
+    opts.interceptLower; opts.interceptUpper]));
+if lambda1 ~= 0 && hasBoxBounds
+    error('sgl_fit:BoundedGroupLasso', ...
+        'Box bounds currently require lambda1 = 0 so that the proximal step remains exact.');
+end
 
 groups = group_indices(p);
 
@@ -139,8 +172,8 @@ end
 bOrig0 = opts.b0;                              % intercept in original space
 
 % Internal variables match original feature scale.
-beta = betaOrig0;                               % p x 1
-b = bOrig0;                                     % scalar
+beta = min(max(betaOrig0, betaLower), betaUpper);
+b = min(max(bOrig0, opts.interceptLower), opts.interceptUpper);
 
 %% ========== FISTA INITIALIZATION ==========
 % FISTA maintains current point (beta, b) and extrapolated point (yBeta, yb) for acceleration.
@@ -151,7 +184,7 @@ step = 1 / max(opts.L0, eps);                  % initial step size (inverse of L
 
 % Record objective at generation 0 (initial warm start point)
 smooth0 = compute_f_smooth(XU, yU, XC, c, rho, beta, b, wU, wC);
-obj0 = smooth0 + lambda1 * group_l2_sum(beta, groups) + lambda2 * norm(beta, 1);
+obj0 = smooth0 + lambda1 * group_l2_sum(beta, groups) + sum(lambda2Vec .* abs(beta));
 
 objHist = nan(opts.maxIter + 1, 1);
 relChangeHist = nan(opts.maxIter, 1);
@@ -173,8 +206,9 @@ iters = 0;
 %   4. Update extrapolation for momentum acceleration
 if opts.verbose
     fprintf(['Starting censored SGL fit (FISTA): n=%d, p=%d, |U|=%d, |C|=%d, ' ...
-        'c=%.6g, rho=%.6g, lambda1=%.6g, lambda2=%.6g\n'], ...
-        n, p, numel(Uidx), numel(Cidx), c, rho, lambda1, lambda2);
+        'c=%.6g, rho=%.6g, lambda1=%.6g, lambda2=[%.6g, %.6g]\n'], ...
+        n, p, numel(Uidx), numel(Cidx), c, rho, lambda1, ...
+        min(lambda2Vec), max(lambda2Vec));
 end
 
 for k = 1:opts.maxIter
@@ -189,8 +223,9 @@ for k = 1:opts.maxIter
     accepted = false;
     for bt = 1:200
         % Proximal gradient step: prox_{SGL} applied to gradient descent direction
-        betaCand = prox_sgl(yBeta - t * gBeta, t, lambda1, lambda2, groups);
-        bCand = yb - t * gb;
+        betaCand = prox_sgl(yBeta - t * gBeta, t, lambda1, lambda2Vec, groups, ...
+            betaLower, betaUpper);
+        bCand = min(max(yb - t * gb, opts.interceptLower), opts.interceptUpper);
 
         dBeta = betaCand - yBeta;
         db = bCand - yb;
@@ -223,7 +258,7 @@ for k = 1:opts.maxIter
 
     smoothVal = fCand;
     % Compute full objective (smooth + nonsmooth penalties)
-    obj = compute_objective_total(XU, yU, XC, c, rho, beta, b, lambda1, lambda2, groups, wU, wC);
+    obj = compute_objective_total(XU, yU, XC, c, rho, beta, b, lambda1, lambda2Vec, groups, wU, wC);
 
     iters = k;
     objHist(k + 1) = obj;
@@ -242,7 +277,12 @@ for k = 1:opts.maxIter
             k, obj, relChange, relObj, t, nnz(beta));
     end
 
-    if relChange <= opts.tol || relObj <= opts.tol
+    if hasBoxBounds
+        tolReached = relChange <= opts.tol && relObj <= opts.tol;
+    else
+        tolReached = relChange <= opts.tol || relObj <= opts.tol;
+    end
+    if tolReached
         converged = true;
         if relChange <= opts.tol && relObj <= opts.tol
             exitType = 'tol_relChange_and_relObj';
@@ -338,6 +378,10 @@ stats.converged = converged;
 stats.iters = iters;
 stats.lambda1 = lambda1;
 stats.lambda2 = lambda2;
+stats.betaLower = betaLower;
+stats.betaUpper = betaUpper;
+stats.interceptLower = opts.interceptLower;
+stats.interceptUpper = opts.interceptUpper;
 stats.exitType = exitType;
 
 % The per-solve summary is diagnostics only: gate it behind opts.verbose so a
@@ -413,6 +457,10 @@ defaults.b0 = 0; % first guess of intercept (in original space) for warm start
 defaults.tolCensor = 1e-12;
 % Optional nonnegative sample weights ([] = all ones)
 defaults.sampleWeight = [];
+defaults.betaLower = [];
+defaults.betaUpper = [];
+defaults.interceptLower = [];
+defaults.interceptUpper = [];
 % Label used only in the verbose objective-history figure title.  Callers in the
 % lambda path set it per solve; without a default the title referenced a
 % non-existent field.
@@ -506,7 +554,7 @@ function obj = compute_objective_total(XU, yU, XC, c, rho, beta, b, lambda1, lam
 % where f is the smooth part and penalties are the non-smooth regularization.
 
 f = compute_f_smooth(XU, yU, XC, c, rho, beta, b, wU, wC);
-obj = f + lambda1 * group_l2_sum(beta, groups) + lambda2 * norm(beta, 1);
+obj = f + lambda1 * group_l2_sum(beta, groups) + sum(lambda2(:) .* abs(beta));
 end
 
 function s = group_l2_sum(beta, groups)
@@ -517,7 +565,7 @@ for g = 1:numel(groups)
 end
 end
 
-function betaProx = prox_sgl(v, t, lambda1, lambda2, groups)
+function betaProx = prox_sgl(v, t, lambda1, lambda2, groups, betaLower, betaUpper)
 % Proximal operator for sparse group LASSO (SGL) regularization.
 %
 % Solves: argmin_beta  0.5*||beta - v||^2 + t*lambda1*sum_g||beta_g||_2 + t*lambda2*||beta||_1
@@ -534,14 +582,15 @@ function betaProx = prox_sgl(v, t, lambda1, lambda2, groups)
 betaProx = zeros(size(v));
 for g = 1:numel(groups)
     idx = groups{g};
-    u = soft_threshold(v(idx), t * lambda2);  % L1 shrinkage per group
+    u = soft_threshold(v(idx), t * lambda2(idx));
     nu = norm(u, 2);
     if nu == 0
-        betaProx(idx) = 0;                   % entire group stays zero
+        betaProx(idx) = 0;
     else
-        shrink = max(1 - (t * lambda1) / nu, 0);  % group-L2 shrinkage factor
-        betaProx(idx) = shrink * u;          % only shrink if norm survives
+        shrink = max(1 - (t * lambda1) / nu, 0);
+        betaProx(idx) = shrink * u;
     end
+    betaProx(idx) = min(max(betaProx(idx), betaLower(idx)), betaUpper(idx));
 end
 end
 

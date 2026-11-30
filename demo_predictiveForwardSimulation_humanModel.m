@@ -25,13 +25,19 @@
 clear all; close all; clc
 addpath(genpath('assets\'), genpath('model\'), genpath('functions\'), genpath('results\'))
 projName = 'human0918'; % name of the musculoskeletal model (.osim)
+% LASSO identification result for this experiment group (formerly the
+% hard-coded lassoFile inside prepare_fresh_start).  The file's initStatePath
+% field points to the group's own initial-state .sto (first frame of its
+% analysis window), so switching experiment groups only requires changing
+% this path.
+motionData = fullfile('results', 'lasso_controller_result_moco.mat');
 
 %% =======================================================================
 %  CHECKPOINT CONFIGURATION
 %  Set resumeFromCheckpoint = true to restart from the last saved snapshot.
 %  The checkpoint file is overwritten every 10 generations.
 % =======================================================================
-resumeFromCheckpoint = true;
+resumeFromCheckpoint = 0;
 checkpointFile = 'results\checkpoint.mat';
 
 if resumeFromCheckpoint && isfile(checkpointFile)
@@ -54,7 +60,7 @@ if resumeFromCheckpoint && isfile(checkpointFile)
     % --- restore CMA-ES object (full internal state) ---
     optConfig = ckp.optConfig;
 
-    % --- restore immutable configuration ---
+    % --- restore immutable confi guration ---
     optCfg          = ckp.optCfg;
     projName        = ckp.projName;
     simConfig       = ckp.simConfig;
@@ -67,6 +73,10 @@ if resumeFromCheckpoint && isfile(checkpointFile)
     lassoFile        = '';
     if ~isempty(ckp.lassoFile)
         lassoFile = ckp.lassoFile;
+    end
+    initStatePath    = '';
+    if isfield(ckp, 'initStatePath')
+        initStatePath = ckp.initStatePath;
     end
 
     % --- recompute model static properties (needed by init_infra) ---
@@ -113,7 +123,7 @@ if resumeFromCheckpoint && isfile(checkpointFile)
 else
     % ====================  FRESH START  ====================
     resumeFromCheckpoint = false;
-    s = prepare_fresh_start(projName);
+    s = prepare_fresh_start(projName, motionData);
 
     % --- extract setup fields ---
     optCfg              = s.optCfg;
@@ -138,6 +148,7 @@ else
     restartCount        = s.restartCount;
     stop                = s.stop;
     lassoFile           = s.lassoFile;
+    initStatePath       = s.initStatePath;
     dofNames            = s.dofNames;
 
 end  % ====================  END FRESH-START / RESUME BLOCK  ====================
@@ -191,7 +202,7 @@ while g < optConfig.gMax && ~stop
             bestFitEver, softBoostTriggered, restartCount, stop, ...
             bestFits, computationLoad, optConfig, optCfg, projName, ...
             reflexParamMap, reflexTemplate, initPara, sigma, nWorkers, ...
-            simConfig, initPose, dofNames, lassoFile, a_opt);
+            simConfig, initPose, dofNames, lassoFile, a_opt, initStatePath);
     end
 
     % --- track improvement -------------------------------------------------
@@ -234,7 +245,7 @@ save_checkpoint(checkpointFile, g, gAtRestartStart, lastImprovementGen, ...
     bestFitEver, softBoostTriggered, restartCount, stop, ...
     bestFits, computationLoad, optConfig, optCfg, projName, ...
     reflexParamMap, reflexTemplate, initPara, sigma, nWorkers, ...
-    simConfig, initPose, dofNames, lassoFile, a_opt);
+    simConfig, initPose, dofNames, lassoFile, a_opt, initStatePath);
 
 % ---- assemble result struct (for analysis, lighter than checkpoint) ----
 bestFits = bestFits(1:g);              % trim to actual generations
@@ -260,6 +271,12 @@ if exist('lassoFile', 'var') && ~isempty(lassoFile)
     result.lassoFile = lassoFile;
 else
     result.lassoFile = '';
+end
+% per-experiment initial state used by this run (for test_single_parameter)
+if exist('initStatePath', 'var') && ~isempty(initStatePath)
+    result.initStatePath = initStatePath;
+else
+    result.initStatePath = '';
 end
 result.reflexParamMap    = reflexParamMap;
 result.reflexTemplate    = reflexTemplate;

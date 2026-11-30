@@ -18,6 +18,8 @@ function opts = lasso_fit_default_options(options)
 %   c 0.01, rho 50, delaySteps 1, excitationThreshold 0.01
 %   sampleWeight []            (all ones; length n or n+delaySteps)
 %   robustInitIter 2, robustIter 2, huberDeltaFactor 1.345
+%   parameterBounds [-5,5]   original-unit beta and intercept bounds
+%   penaltyMatrix {}         26 x nMuscle matrix or per-group cell array
 %   verbose true
 %   groupLabels {'stance','swing'}, groupPhases {[0 1],[2 3 4]}
 %   source 'MocoInverse', preprocessing struct()
@@ -57,6 +59,8 @@ defaults.sampleWeight = [];
 defaults.robustInitIter = 2;
 defaults.robustIter = 2;
 defaults.huberDeltaFactor = 1.345;
+defaults.parameterBounds = [-5, 5];
+defaults.penaltyMatrix = {};
 defaults.verbose = true;
 defaults.groupLabels = {'stance', 'swing'};
 defaults.groupPhases = {[0 1], [2 3 4]};
@@ -72,6 +76,13 @@ for i = 1:numel(fn)
     if ~isfield(opts, fn{i}) || isempty(opts.(fn{i}))
         opts.(fn{i}) = defaults.(fn{i});
     end
+end
+
+bounds = opts.parameterBounds;
+if ~isnumeric(bounds) || ~isequal(size(bounds), [1, 2]) || ...
+        any(~isfinite(bounds)) || bounds(1) >= bounds(2)
+    error('lasso_fit_default_options:BadParameterBounds', ...
+        'options.parameterBounds must be a finite [lower, upper] pair.');
 end
 
 % Nested lambdaPathConfig: fill missing sub-fields, keep user overrides.

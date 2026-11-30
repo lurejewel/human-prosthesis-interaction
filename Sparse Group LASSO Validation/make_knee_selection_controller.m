@@ -67,6 +67,8 @@ totalLen = nnz(mask{1}) + 9 + nnz(mask{2}) + 9;
 
 % ---- save the controller -------------------------------------------------
 lasso = lassoK; %#ok<NASGU>
+% per-experiment initial state for prepare_fresh_start (pack if absent)
+lasso.initStatePath = ensure_init_state_path();
 ctrlFile = fullfile(outDir, 'lasso_controller_result_moco_consensus_knee.mat');
 save(ctrlFile, 'lasso');
 

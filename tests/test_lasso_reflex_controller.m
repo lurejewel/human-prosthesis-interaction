@@ -5,7 +5,10 @@ function test_lasso_reflex_controller()
 %   grouped controller formats.  Does NOT require OpenSim.
 
 fprintf('=== LASSO reflex controller tests ===\n');
-addpath(genpath(fullfile('..', 'functions', 'core')));
+thisDir = fileparts(mfilename('fullpath'));
+repoRoot = fileparts(thisDir);
+addpath(fullfile(repoRoot, 'functions', 'core'), ...
+    fullfile(repoRoot, 'Sparse Group LASSO Validation'));
 
 tempFile = [tempname, '.mat'];
 
@@ -256,6 +259,48 @@ try
             'Phase %d: swing beta changed unexpectedly.', pIdx-1);
     end
 
+    fprintf('PASSED\n');
+
+    %% ---- Test 8: hard box bounds in the LASSO solver ----
+    fprintf('Test 8: bounded LASSO solve ... ');
+    rng(88, 'threefry');
+    X = randn(200, 26);
+    y = 50 + 8 * X(:, 1) - 6 * X(:, 2);
+    boundedOpts = struct('verbose', false, 'maxIter', 10000, ...
+        'tol', 1e-10, 'L0', 10, 'betaLower', -2, 'betaUpper', 2, ...
+        'interceptLower', -5, 'interceptUpper', 5);
+    [betaBounded, biasBounded] = sgl_fit(X, y, 0, 0, boundedOpts);
+    assert(all(betaBounded <= 2 + 1e-8) && all(betaBounded >= -2 - 1e-8));
+    assert(biasBounded <= 5 + 1e-8 && biasBounded >= -5 - 1e-8);
+    assert(abs(betaBounded(1) - 2) < 1e-5);
+    assert(abs(betaBounded(2) + 2) < 1e-5);
+    assert(abs(biasBounded - 5) < 1e-5);
+    fprintf('PASSED\n');
+
+    %% ---- Test 9: bounded CMA-ES samples and consistent generation zero ----
+    fprintf('Test 9: CMA-ES bounds and generation-zero elite ... ');
+    optimizer = CMAES_optimization([10; -10; 0; 0], 1.0, 1);
+    assert(isequal(optimizer.core.xmean, [5; -5; 0; 0]));
+    rng(99, 'threefry');
+    [x, z] = optimizer.generate_parameters(0);
+    assert(all(x(:) <= 5) && all(x(:) >= -5));
+    assert(all(z(:, 1) == 0));
+    BD = optimizer.core.B .* optimizer.core.diagD.';
+    reconstructionError = max(abs(optimizer.core.xmean + ...
+        optimizer.core.sigma * BD * z - x), [], 'all');
+    assert(reconstructionError < 1e-10);
+    optimizer.update_core((1:optimizer.core.lambda)', 0);
+    assert(all(optimizer.core.xmean <= 5) && all(optimizer.core.xmean >= -5));
+    for generation = 1:12
+        [x, z] = optimizer.generate_parameters(generation);
+        BD = optimizer.core.B .* optimizer.core.diagD.';
+        reconstructionError = max(abs(optimizer.core.xmean + ...
+            optimizer.core.sigma * BD * z - x), [], 'all');
+        assert(all(x(:) <= 5) && all(x(:) >= -5));
+        assert(reconstructionError < 1e-10);
+        optimizer.update_core(sum(x.^2, 1)', generation);
+        assert(all(optimizer.core.xmean <= 5) && all(optimizer.core.xmean >= -5));
+    end
     fprintf('PASSED\n');
 
     fprintf('\n=== ALL TESTS PASSED ===\n');

@@ -29,6 +29,7 @@ delete_this_to_stop_optimization__*
 .conda_pkgs/
 .conda_tos/
 .tools/
+.qoder/
 .tmp_opensim45/
 grf_window_*.mot
 moco_inverse_activation_report_*.csv

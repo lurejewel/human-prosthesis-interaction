@@ -168,8 +168,18 @@ results, run the new two-stage interface:
 ```matlab
 cd('Sparse Group LASSO Validation')
 moco_inverse_to_lasso_dataset   % Moco solution + IK + GRF -> LASSO-ready dataset
-Adaptive_LASSO_MocoInverse      % fit and export lasso_controller_result_moco.mat
+Adaptive_LASSO_MocoInverse      % full-data knee selection; no stability selection required
 ```
+
+The full-data identification uses per-muscle/phase knee selection, hard
+`[-5,5]` bounds for beta and bias, and a `26×9` soft penalty matrix `Q`:
+self length/force feedback = 1, other allowed feedback = 2, and
+non-associated joint angle/velocity = 10.  `Q` affects structure selection,
+not the final unpenalised refit.  In addition to the controller and fit
+diagnostics, the script prints every selected gain and bias and writes
+`results/lasso_sparsity_knee.png`.  Point `prepare_fresh_start.m`'s
+`lassoFile` to `results/lasso_controller_result_moco.mat` before starting
+CMA-ES with a fresh checkpoint.
 
 `moco_inverse_to_lasso_dataset.m` reconstructs `fiber_length_norm` /
 `mtu_force_norm` with `human0918.osim`, rebuilds stance/swing from GRF, and
@@ -182,7 +192,7 @@ the short contract and the list of new `.m` files, and
 for the detailed end-to-end workflow, equations, parameter tables and
 troubleshooting.
 
-### 7. 多随机种子一致性结构辨识（stability selection）
+### 7. 可选：多随机种子一致性结构辨识（stability selection）
 
 ```matlab
 cd('Sparse Group LASSO Validation')

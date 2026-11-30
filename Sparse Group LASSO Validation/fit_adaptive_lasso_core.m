@@ -124,6 +124,27 @@ if useOverride
         maskOverride{g} = logical(maskOverride{g});
     end
 end
+
+penaltyMatrix = opts.penaltyMatrix;
+if isempty(penaltyMatrix)
+    penaltyMatrix = repmat({ones(p, numTargets)}, 1, nGroups);
+elseif isnumeric(penaltyMatrix)
+    penaltyMatrix = repmat({penaltyMatrix}, 1, nGroups);
+elseif ~iscell(penaltyMatrix) || numel(penaltyMatrix) ~= nGroups
+    error('fit_adaptive_lasso_core:BadPenaltyMatrix', ...
+        'penaltyMatrix must be a numeric matrix or one matrix per phase group.');
+end
+for g = 1:nGroups
+    Q = penaltyMatrix{g};
+    if ~isnumeric(Q) || ~isequal(size(Q), [p, numTargets]) || ...
+            any(~isfinite(Q(:))) || any(Q(:) <= 0)
+        error('fit_adaptive_lasso_core:BadPenaltyMatrix', ...
+            'penaltyMatrix{%d} must be a finite, positive %d x %d matrix.', ...
+            g, p, numTargets);
+    end
+    penaltyMatrix{g} = double(Q);  % normalize user input for solver arithmetic
+end
+
 if opts.suppressWarnings
     prevWarn = warning('off', 'fit_adaptive_lasso_phase_model:RankDeficient');
     warnCleanup = onCleanup(@() warning(prevWarn));
@@ -149,6 +170,10 @@ optsCommon.doWarmStart = false;
 optsCommon.backtrackBeta = 0.5;
 optsCommon.L0 = 1000;
 optsCommon.tolCensor = 1e-12;
+optsCommon.originalCenter = muX;
+optsCommon.originalScale = sX;
+optsCommon.parameterBounds = opts.parameterBounds;
+optsCommon.fixedBeta = [];
 
 %% ===== STEP 2B: PHASE INDICES (ALREADY DELAY-ALIGNED) ===================
 % load_lasso_design_matrices already shifted the phase indices by delaySteps
@@ -367,12 +392,13 @@ for m = 1:numTargets
             W.(phaseName)(:, m) = w;
 
             %% ---- STEP 5: ADAPTIVE LASSO VIA sgl_fit (LAMBDA PATH) ------
-            % Column scaling X_star = X ./ w turns the weighted L1 penalty
-            % into a plain one.  The path starts at the censored lambda2Max
-            % and is walked from strong to weak penalty with warm starts.
-            X_star = X_phase .* (1 ./ w)';
+            % penaltyWeight combines the OLS-adaptive and engineering priors.
+            % The path walks from strong to weak penalty with warm starts.
+            penaltyWeight = w .* penaltyMatrix{phaseIter}(:, m);
+            X_star = X_phase .* (1 ./ penaltyWeight)';
             [lambda2Max, b0AtZero, lambdaMaxInfo] = ...
                 compute_lambda2_max_censored(X_star, Y_phase, c_m, rho, tolC, wPhase);
+            b0AtZero = min(max(b0AtZero, opts.parameterBounds(1)), opts.parameterBounds(2));
 
             if lambda2Max > 0
                 alphaGridThis = lambdaPathConfig.alphaGrid;
@@ -416,11 +442,13 @@ for m = 1:numTargets
                     optsM.b0 = prevInterceptStd;
                     optsM.doWarmStart = true;
                     optsM.sampleWeight = wPhase;
+                    optsM.originalScale = sX(:) .* penaltyWeight(:);
+                    optsM.fixedBeta = false(p, 1);
                     [betaStarStdK, interceptAdaStdK, ~, statsAdaK] = ...
-                        sgl_fit(X_star, Y_phase, lambda1, lambda2_k, optsM);
+                        sgl_fit_original_bounds(X_star, Y_phase, lambda1, lambda2_k, optsM);
                 end
 
-                betaAdaStdK = betaStarStdK ./ w;
+                betaAdaStdK = betaStarStdK ./ penaltyWeight;
                 S_k = find(abs(betaAdaStdK) > nzTol);
 
                 if isempty(S_k)
@@ -444,8 +472,10 @@ for m = 1:numTargets
                     optsRefit.beta0 = beta0Refit;
                     optsRefit.b0 = interceptAdaStdK;
                     optsRefit.sampleWeight = wPhase;
+                    optsRefit.fixedBeta = false(p, 1);
+                    optsRefit.fixedBeta(nonS) = true;
                     [betaRefitStdK, interceptRefitStdK, ~, statsRefitK] = ...
-                        sgl_fit(X_refit, Y_phase, 0, 0, optsRefit);
+                        sgl_fit_original_bounds(X_refit, Y_phase, 0, 0, optsRefit);
                     betaRefitStdK(nonS) = 0;
                 end
 
@@ -650,6 +680,8 @@ fit.muscleNames  = muscleNames;
 fit.X            = X_orig;
 fit.X_std        = X_std;
 fit.featureScaling = struct('muX', muX, 'sX', sX);
+fit.parameterBounds = opts.parameterBounds;
+fit.penaltyMatrix = penaltyMatrix;
 fit.Y            = Y;
 fit.phase        = struct('stanceIdx', stanceIdx, 'swingIdx', swingIdx, ...
     'stanceMask', stanceMask, 'swingMask', swingMask);
@@ -743,6 +775,8 @@ lasso.source       = opts.source;
 lasso.datasetFile  = stoFile;
 lasso.created      = char(datetime);
 lasso.preprocessing = opts.preprocessing;
+lasso.parameterBounds = opts.parameterBounds;
+lasso.penaltyMatrix = penaltyMatrix;
 
 if opts.verbose
     fprintf('\n===== LASSO controller assembled (grouped format) =====\n');
@@ -795,6 +829,59 @@ d = (1 - xn) - yn;
 k = idx(j);
 end
 
+function [beta, intercept, betaStd, stats] = sgl_fit_original_bounds( ...
+    X, y, lambda1, lambda2, opts)
+% Solve the same standardized/adaptive problem in original feature units so
+% that the box applies to the coefficients and intercept used by the controller.
+bounds = opts.parameterBounds;
+scale = opts.originalScale(:);
+mu = opts.originalCenter(:);
+p = size(X, 2);
+if numel(scale) ~= p || numel(mu) ~= p || any(~isfinite(scale)) || any(scale <= 0)
+    error('fit_adaptive_lasso_core:BadOriginalScale', ...
+        'Original feature center/scale must contain one finite, positive scale per column.');
+end
+if lambda1 ~= 0
+    error('fit_adaptive_lasso_core:BoundedGroupLasso', ...
+        'Original-unit parameter bounds require lambda1 = 0.');
+end
+
+XOrig = X .* scale.' + mu.';
+if ~isempty(opts.beta0)
+    beta0Orig = opts.beta0(:) ./ scale;
+    opts.b0 = opts.b0 - mu.' * beta0Orig;
+    opts.beta0 = beta0Orig;
+end
+
+betaLower = repmat(bounds(1), p, 1);
+betaUpper = repmat(bounds(2), p, 1);
+if ~isempty(opts.fixedBeta)
+    fixed = logical(opts.fixedBeta(:));
+    if numel(fixed) ~= p
+        error('fit_adaptive_lasso_core:BadFixedBeta', 'fixedBeta must have one entry per feature.');
+    end
+    betaLower(fixed) = 0;
+    betaUpper(fixed) = 0;
+end
+opts.betaLower = betaLower;
+opts.betaUpper = betaUpper;
+opts.interceptLower = bounds(1);
+opts.interceptUpper = bounds(2);
+
+[betaOrig, bOrig, ~, stats] = sgl_fit(XOrig, y, 0, lambda2 .* scale, opts);
+tol = 1e-7 * max(1, max(abs(bounds)));
+assert(all(betaOrig >= bounds(1) - tol & betaOrig <= bounds(2) + tol) && ...
+    bOrig >= bounds(1) - tol && bOrig <= bounds(2) + tol, ...
+    'Bounded LASSO returned a parameter outside [%g, %g].', bounds(1), bounds(2));
+
+beta = betaOrig .* scale;
+intercept = bOrig + mu.' * betaOrig;
+betaStd = beta;
+stats.originalBeta = betaOrig;
+stats.originalIntercept = bOrig;
+stats.parameterBounds = bounds;
+end
+
 function [betaS, bS, statsFinal, wCur] = robust_support_refit( ...
     X_phase, Y_phase, wPhase, S_k, c_m, rho, optsCommon, opts, ...
     beta0, b0, stats0, muscleName, phaseName)
@@ -807,7 +894,7 @@ betaS = beta0(:);
 bS = b0;
 statsFinal = stats0;
 
-for it = 1:opts.robustIter
+for it = 1:max(1, opts.robustIter)
     optsRefit = optsCommon;
     optsRefit.muscleName = [muscleName, '_', phaseName, '_robust_', num2str(it)];
     optsRefit.c = c_m;
@@ -816,8 +903,10 @@ for it = 1:opts.robustIter
     optsRefit.beta0 = betaS;
     optsRefit.b0 = bS;
     optsRefit.sampleWeight = max(wCur, 0);
+    optsRefit.fixedBeta = false(p, 1);
+    optsRefit.fixedBeta(nonS) = true;
 
-    [betaS, bS, ~, statsFinal] = sgl_fit(X_refit, Y_phase, 0, 0, optsRefit);
+    [betaS, bS, ~, statsFinal] = sgl_fit_original_bounds(X_refit, Y_phase, 0, 0, optsRefit);
     betaS(nonS) = 0;
 
     latent = X_phase * betaS + bS;

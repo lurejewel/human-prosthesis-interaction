@@ -823,7 +823,7 @@ $$
 +
 \lambda_1 \sum_g \|\beta_g\|_2
 +
-\lambda_2 \|\beta\|_1
+\lambda_2 \sum_j Q_{j,m} w_j^{(adapt)} |\beta_j|
 $$
 
 其中：
@@ -836,7 +836,13 @@ $$
 - `rho = 50` 越大，越强制 censored 样本的 latent prediction
   `X_C beta + b <= c`，即把这一项压到 0；它不是强制 `>= c`；
 - `w_i` 是 `sampleWeight`（0 = 排除，1 = 正常，Huber 时 0–1）；
-- group 结构固定为：1–9 纤维长度、10–18 MTU 力、19–26 运动学。
+- group 结构固定为：1–9 纤维长度、10–18 MTU 力、19–26 运动学；
+- `Q_{j,m}` 是逐特征-肌肉的工程先验惩罚，只作用于结构选择；
+- `w_j^{(adapt)}` 是 OLS 导出的 adaptive 权重，不要与样本权重 `w_i` 混淆。
+
+正式全量辨识还施加原始特征单位下的硬边界：所有 beta 和 bias 都在
+`[-5,5]` 内。求解器将标准化/自适应问题等价变换回原始单位，在 proximal
+step 中投影到边界内；mask 外参数固定为 `[0,0]`，不是拟合完成后再截断。
 
 > 注意：代码里计算 RMSE 时常用 `max(X beta + b, c)` 作为“报告值”，
 > 因此打印/画图看起来总是 `>= c`；那是评估时的 clip，不是优化目标对
@@ -887,17 +893,38 @@ $$
 
 默认 `gamma = 1`，`epsilon = 1e-8`。
 
-列缩放：
+列缩放使用合成惩罚权重 `penaltyWeight = w .* Q(:,m)`：
 
 ```text
-X_star = X ./ w
+penaltyWeight = w .* Q(:,m)
+X_star        = X ./ penaltyWeight
 ```
 
 这样对 `beta_star` 的普通 L1 等价于对原始 `beta` 的加权 L1：
 
 ```text
-lambda * sum_j w_j |beta_j|
+lambda * sum_j Q(j,m) * w(j) * |beta_j|
 ```
+
+当前 `Adaptive_LASSO_MocoInverse.m` 对 stance/swing 共用一张矩阵。其尺寸由
+`ds.muscleNames` 推导为 `(2×单侧肌肉数+8) × 单侧肌肉数`，关节行和肌肉列
+通过名称查找，不写死为 `26×9`；当前 human0918 数据仍对应 `26×9`：
+
+| 条目 | Q |
+|---|---:|
+| 自身 `lCEN/fATN → 本肌肉` | 1 |
+| 其他肌肉反馈、解剖允许的关节角度/速度 | 2 |
+| 非关联关节角度/速度 | 10 |
+
+关节映射为：pelvis/hip（19–22 行）允许 hamstrings、glut_max、iliopsoas、
+rect_fem；knee（23–24 行）允许 hamstrings、bifemsh、rect_fem、vasti、
+gastroc；ankle（25–26 行）允许 gastroc、soleus、tib_ant。其他组合使用
+`Q=10`。其中 `pelvis_tilt` 和 `pelvis_tilt_u` 本来就在 26 个特征中，
+这里控制的是它们能否被各肌肉优先选中，而不是新增运行时输入。
+
+**`Q` 是软先验**：惩罚越大，特征通常越晚进入 lambda path，但在极弱正则化
+端仍可能入选。它既不是增益上限，也不是硬掩码；若某连接绝对禁止，需要单独
+使用结构零约束，不能用有限的 `Q=10/100/1000` 代替。
 
 ### 6.5 lambda path
 
@@ -912,7 +939,7 @@ lambdaGrid = lambda2Max * alphaGrid
 对每个 `lambda_k`：
 
 1. `sgl_fit(X_star, y, 0, lambda_k)` → `beta_star`；
-2. 换回 `beta_ada = beta_star ./ w`；
+2. 换回 `beta_ada = beta_star ./ penaltyWeight`；
 3. support `S_k = {j: |beta_ada_j| > nzTol}`，`nzTol=1e-5`；
 4. 在 `S_k` 上做 post-selection refit（`lambda=0`），得到 `beta_refit`；
 5. 计算加权 refit RMSE：
@@ -927,14 +954,17 @@ $$
 
 ### 6.6 lambda 选择
 
-```text
-minErr = min(RMSE_refit)
-threshold = (1 + tolSelect) * minErr      % tolSelect=0.05
-selected = 第一个 RMSE_refit <= threshold 的 lambda
-```
+当前全量入口使用 `selectionMode='knee'`，不再需要 stability selection 或
+`tolSelect`。每个 muscle/phase 独立处理自己的 `(support size, refit RMSE)`：
 
-也就是“在最小 RMSE 的 5% 容差内，取最稀疏（lambda 最大）的解”。这比单纯
-取 min RMSE 更不容易过拟合，也符合旧 main 的行为。
+1. 排除 `support=0`（`minSupport=1`）；
+2. 保留 support 与 RMSE 都非支配的 Pareto 点；
+3. 将 support/RMSE 分别归一化到 `[0,1]`；
+4. 在连接首尾的弦下方，取距离最大的点作为 Kneedle knee；
+5. 用该点的 support 在全量数据上重新估计系数。
+
+因此不同肌肉/相位可以选择不同的 lambda 和 support 数。导出的膝点图直接
+使用 `path.selectedIdx` 标星，不在绘图时重新计算另一套膝点。
 
 ### 6.7 robust Huber IRLS
 
@@ -1051,17 +1081,18 @@ for muscle m = 1..9
     OLS on uncensored samples -> beta_OLS
       (Huber IRLS, robustInitIter=2)
     adaptive w = 1/max(|beta_OLS|, eps)^gamma
-    X_star = X ./ w
+    penaltyWeight = w .* Q(:,m)
+    X_star = X ./ penaltyWeight
 
     for lambda in path
-      beta_star = sgl_fit(X_star, y, 0, lambda, weights=wBase)
-      beta_ada  = beta_star ./ w
+      beta_star = bounded_sgl_fit(X_star, y, 0, lambda, weights=wBase)
+      beta_ada  = beta_star ./ penaltyWeight
       S = support(beta_ada)
       beta_refit = sgl_fit(X_refit, y, 0, 0, weights=wBase)
       rmse = weighted_rmse(y, max(X beta_refit + b, c), wBase)
     end
 
-    select lambda by (1+tolSelect)*min(rmse), first feasible
+    select lambda by per-muscle/phase Pareto-Kneedle rule (support >= 1)
 
     for iter = 1..robustIter
       beta_refit = sgl_fit(X_refit, y, 0, 0, weights=wCur)
@@ -1140,6 +1171,8 @@ lasso.source       = 'MocoInverse';
 lasso.datasetFile  = ...;
 lasso.preprocessing = ds.meta;
 lasso.qc           = ds.qc;
+lasso.parameterBounds = [-5, 5];
+lasso.penaltyMatrix  = Q;   % 或逐相位组的 cell array
 ```
 
 `load_lasso_reflex_controller.m` 会忽略额外字段，只使用
@@ -1156,6 +1189,8 @@ fit.Beta_adaptive / YPred_adaptive   未 robust 的 adaptive LASSO
 fit.LambdaPath.<phase>{m}            每个肌肉/相位的 lambda path
 fit.S                                每个肌肉/相位的 support
 fit.sampleWeight / options           复现信息
+fit.featureScaling / parameterBounds  标准化与硬参数边界
+fit.penaltyMatrix                    实际使用的 Q（逐相位组）
 fit.featureNames                     26 个特征名
 ```
 
@@ -1243,8 +1278,13 @@ Adaptive_LASSO_MocoInverse
 ```text
 results/lasso_controller_result_moco.mat
 results/lasso_moco_fit_diagnostics.mat
+results/lasso_sparsity_knee.png
 Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse.log
 ```
+
+脚本还会在命令行打印每个选中 mask 条目的 gain、全部 bias、贴边数量和
+平均 refit RMSE。此入口只使用全量数据，不需要先运行
+`Adaptive_LASSO_MocoInverse_Stability.m`。
 
 ### 8.4 接入预测仿真
 

@@ -25,8 +25,15 @@ reflexParamMap = R.reflexParamMap;
 reflexTemplate = R.reflexTemplate;
 fprintf('loaded %s | bestFit=%.6g | lassoFile=%s\n', paraSourceFile, R.bestFit, R.lassoFile);
 
-%% init pose from UN.sto (same as test_single_parameter)
-stoPath = 'Sparse Group LASSO Validation\UN.sto';
+%% init pose from the per-experiment init state (same as test_single_parameter)
+if isfield(R, 'initStatePath') && ~isempty(R.initStatePath)
+    stoPath = R.initStatePath;
+else
+    stoPath = 'Sparse Group LASSO Validation\UN.sto';
+    warning('evaluate_opt_result_fitness:legacyInitState', ...
+        'Result file has no initStatePath; falling back to UN.sto (legacy).');
+end
+assert(isfile(stoPath), 'Initial-state file not found: %s', stoPath);
 fid = fopen(stoPath, 'r');
 for k = 1:6, fgetl(fid); end
 headerLine = fgetl(fid);

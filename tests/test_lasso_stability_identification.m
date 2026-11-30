@@ -194,6 +194,29 @@ try
     end
     fprintf('PASSED\n');
 
+    %% ---- Test 6: penalty matrix delays penalized feature selection -------
+    fprintf('Test 6: feature-muscle penalty matrix ... ');
+    [fitBase, ~] = fit_adaptive_lasso_core(D, fitOpts);
+    Q = 2 * ones(26, 9);
+    for m = 1:9
+        Q([m, m + 9], m) = 1;
+    end
+    Q(19:26, :) = 1e6;
+    fitOpts.penaltyMatrix = Q;
+    [fitQ, lassoQ] = fit_adaptive_lasso_core(D, fitOpts);
+    basePath = fitBase.LambdaPath.swing{9};
+    priorPath = fitQ.LambdaPath.swing{9};
+    baseFirst = find(cellfun(@(S) any(S >= 19), basePath.supportPath), 1);
+    priorFirst = find(cellfun(@(S) any(S >= 19), priorPath.supportPath), 1);
+    assert(priorFirst > baseFirst, ...
+        'The penalty matrix did not delay joint-feature selection (%d -> %d).', ...
+        baseFirst, priorFirst);
+    for g = 1:2
+        assert(fitQ.penaltyMatrix{g}(19, 1) == 1e6);
+        assert(lassoQ.penaltyMatrix{g}(1, 1) == 1);
+    end
+    fprintf('PASSED\n');
+
     fprintf('\n=== ALL STABILITY TESTS PASSED ===\n');
 catch ME
     fprintf('\n*** TEST FAILED ***\n%s\n', getReport(ME));

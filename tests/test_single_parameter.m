@@ -20,7 +20,7 @@ addpath(genpath('assets'), genpath('model'), genpath('functions'))
 
 %% ---------- user configuration ----------
 projName       = 'human0918';  % <-- change to your model name (without .osim)
-paraSourceFile = 'results\opt_result_2026-11-24_22-44-16.mat';  % <-- change to your result file
+paraSourceFile = 'results\opt_result_2026-11-28_07-26-37.mat';  % <-- change to your result file
 
 simConfig.endTime = 10;
 simConfig.stepTime = 0.005;
@@ -50,9 +50,65 @@ else
           'Re-run the optimisation with the current demo script.');
 end
 
-%% read initial pose and joint moments from UN.sto
-stoPath = 'Sparse Group LASSO Validation\UN.sto';
-assert(isfile(stoPath), 'UN.sto not found: %s', stoPath);
+%% print active reflex pathways and optimized gains
+reflexParams = unpack_lasso_reflex_params(para, reflexParamMap, reflexTemplate);
+featureNames = reflexTemplate.featureNames;
+muscleNames  = reflexTemplate.muscleNames;
+
+if isfield(reflexParamMap, 'groups') && ~isempty(reflexParamMap.groups)
+    sectionLabels = reflexTemplate.groupLabels;
+    sectionPhases = reflexTemplate.groupPhases;
+    sectionPhaseIdx = zeros(1, numel(sectionLabels));
+    for g = 1:numel(sectionLabels)
+        sectionPhaseIdx(g) = find(reflexTemplate.groupOfPhase == g, 1);
+    end
+else
+    sectionLabels = arrayfun(@(p) sprintf('phase %d', p), ...
+        reflexTemplate.phaseIds, 'UniformOutput', false);
+    sectionPhases = num2cell(reflexTemplate.phaseIds);
+    sectionPhaseIdx = 1:reflexTemplate.nPhases;
+end
+
+fprintf('\n========== Active Muscle-Reflex Pathways ==========\n');
+fprintf(['Non-zero optimized gains are listed below. Canonical right-leg names ' ...
+    'are used; left-leg homologues share the same gains.\n']);
+nActiveTotal = 0;
+for s = 1:numel(sectionLabels)
+    beta = reflexParams.beta{sectionPhaseIdx(s)};
+    bias = reflexParams.bias{sectionPhaseIdx(s)};
+    fprintf('\n[%s | gait phase(s): %s]\n', sectionLabels{s}, ...
+        strjoin(string(sectionPhases{s}), ', '));
+    for m = 1:numel(muscleNames)
+        activeFeatures = find(beta(:, m) ~= 0);
+        nActiveTotal = nActiveTotal + numel(activeFeatures);
+        fprintf('  %s (bias = %+.6g):\n', muscleNames{m}, bias(m));
+        if isempty(activeFeatures)
+            fprintf('    No active feature feedback (bias only).\n');
+            continue;
+        end
+        for f = activeFeatures'
+            fprintf('    %-36s -> %-14s : gain = %+.6g\n', ...
+                featureNames{f}, muscleNames{m}, beta(f, m));
+        end
+    end
+end
+fprintf('\nTotal active feature-to-muscle connections: %d\n', nActiveTotal);
+fprintf('====================================================\n\n');
+
+%% read initial pose and joint moments from the per-experiment init state
+% New opt_result files record the initial-state .sto used by the optimisation
+% (result.initStatePath).  Legacy files fall back to UN.sto with a warning.
+if isfield(loaded.result, 'initStatePath') && ~isempty(loaded.result.initStatePath)
+    stoPath = loaded.result.initStatePath;
+else
+    stoPath = 'Sparse Group LASSO Validation\UN.sto';
+    warning('test_single_parameter:legacyInitState', ...
+        ['Result file has no initStatePath; falling back to UN.sto. ' ...
+         'Re-run the optimisation with the current demo to record the ' ...
+         'per-experiment initial state.']);
+end
+assert(isfile(stoPath), 'Initial-state file not found: %s', stoPath);
+fprintf('Reading initial state from: %s\n', stoPath);
 
 fid = fopen(stoPath, 'r');
 for k = 1:6, fgetl(fid); end
@@ -127,7 +183,7 @@ fprintf('======================================\n\n');
 %% prepare data for visualisation
 stateMap   = modelInfo.st.model.map;
 labelHist  = modelInfo.dy.labelHistory;   % label order (matches stateMap indices)
-nValid     = find(all(~isnan(labelHist)), 1, 'last');
+nValid     = find(all(~isnan(labelHist)), 1, 'last') - 1;
 tVec       = modelInfo.st.simInfo.timeSeries(1:nValid);
 
 % ---- joint angles (deg) ----
@@ -142,18 +198,16 @@ ankleL_ang = rad2deg(labelHist(stateMap('ankle_dorsiflexion_l/value'),1:nValid))
 pelvis_tx  = labelHist(stateMap('pelvis_tx/value'), 1:nValid);
 pelvis_ty  = labelHist(stateMap('pelvis_ty/value'), 1:nValid);
 
-% ---- gait phases ----
-phaseR = modelInfo.dy.phase.r(1:nValid);
-phaseL = modelInfo.dy.phase.l(1:nValid);
+% labelHistory(:,k), fATN/lCEN(:,k+1), GRF/phase(:,k+1), and the
+% excitation applied at column k+1 all refer to the same recorded state.
+phaseR = modelInfo.dy.phase.r(2:nValid+1);
+phaseL = modelInfo.dy.phase.l(2:nValid+1);
 
-% ---- muscle excitations ----
-delay = modelInfo.st.muscle.delay;
-exc = modelInfo.dy.muscle.exc(:, 1:nValid);
+exc = modelInfo.dy.muscle.exc(:, 2:nValid+1);
 muscleNames = modelInfo.st.muscle.names;
 
-% ---- ground reaction forces ----
-grfYR = modelInfo.dy.grf.fyr(1:nValid);
-grfYL = modelInfo.dy.grf.fyl(1:nValid);
+grfYR = modelInfo.dy.grf.fyr(2:nValid+1);
+grfYL = modelInfo.dy.grf.fyl(2:nValid+1);
 
 % ---- walking speed (m/s, from pelvis_tx gradient) ----
 walkSpeed = gradient(pelvis_tx, simConfig.stepTime);
@@ -212,7 +266,7 @@ for fi = 1 : nValid
     % ---- accumulate muscle moments ----
     tau = zeros(6, 1);
     for m = 1 : nMus
-        fT = modelInfo.dy.muscle.fATN(m, fi) * muscleRefs{m}.getMaxIsometricForce;
+        fT = modelInfo.dy.muscle.fATN(m, fi + 1) * muscleRefs{m}.getMaxIsometricForce;
         if fT == 0 || isnan(fT)
             continue;
         end
@@ -249,7 +303,7 @@ legend('Right', 'Left', 'Location', 'best'); grid on; title('Hip Angles');
 subplot(3, 3, 2)
 plot(tVec, kneeR_ang, 'LineWidth', 1.5); hold on
 plot(tVec, kneeL_ang, '--', 'LineWidth', 1.5);
-ylabel('Knee flexion (deg)'); xlabel('Time (s)');
+ylabel('Knee extension (deg)'); xlabel('Time (s)');
 legend('Right', 'Left', 'Location', 'best'); grid on; title('Knee Angles');
 
 subplot(3, 3, 3)
@@ -315,7 +369,7 @@ sgtitle(sprintf('Gait Simulation  |  Fitness = %.4g  |  Distance = %.2f m  |  Ti
 
 endOfSim = modelInfo.dy.lastTime;
 if endOfSim < simConfig.endTime
-    fprintf('Note: model fell at t = %.2f s (pelvis height < 0.6 m).\n', endOfSim);
+    fprintf('Note: model fell at t = %.2f s (pelvis height < 0.8 m).\n', endOfSim);
 end
 
 %% ================  3D VISUAL PLAYBACK  ================
@@ -383,23 +437,17 @@ else
         nFrames  = idxEnd - idxStart + 1;
         framePct = linspace(0, 100, nFrames);
 
-        % NOTE (sign convention for this figure only): OpenSim reports the
-        % knee angle about the knee_extension coordinate (extension-positive)
-        % and joint moments about the hip_flexion / knee_extension /
-        % ankle_dorsiflexion coordinates. To match the common academic sign
-        % convention we flip the plotted knee angle and the hip/knee/ankle
-        % joint moments below (hip & ankle angles stay as-is). Figure 1
-        % (time histories) is intentionally left unchanged.
+        % Knee angle is shown flexion-positive. Moments are hip-extension,
+        % knee-extension, and ankle-plantarflexion positive, respectively.
         gc_hipAngR(c, :)   = interp1(framePct, hipR_ang(idxStart:idxEnd),   gcPct, 'pchip');
         gc_kneeAngR(c, :)  = -interp1(framePct, kneeR_ang(idxStart:idxEnd), gcPct, 'pchip');
         gc_ankleAngR(c, :) = interp1(framePct, ankleR_ang(idxStart:idxEnd), gcPct, 'pchip');
-        % normalise torques by body mass (Nm/kg)
         gc_hipTauR(c, :)   = -interp1(framePct, torque_hipR(idxStart:idxEnd),   gcPct, 'pchip') / bodyMass;
-        gc_kneeTauR(c, :)  = -interp1(framePct, torque_kneeR(idxStart:idxEnd),  gcPct, 'pchip') / bodyMass;
+        gc_kneeTauR(c, :)  = interp1(framePct, torque_kneeR(idxStart:idxEnd),  gcPct, 'pchip') / bodyMass;
         gc_ankleTauR(c, :) = -interp1(framePct, torque_ankleR(idxStart:idxEnd), gcPct, 'pchip') / bodyMass;
 
         for m = 1 : numel(muscleNames)
-            fATN_cycle = modelInfo.dy.muscle.fATN(m, idxStart:idxEnd);
+            fATN_cycle = modelInfo.dy.muscle.fATN(m, idxStart+1:idxEnd+1);
             % actual tendon force = fATN × fopt, then normalise by body mass
             % (kg) -> N/kg  (equivalent to the old F/BW values × g)
             gc_musForce(c, :, m) = interp1(framePct, fATN_cycle, gcPct, 'pchip') ...

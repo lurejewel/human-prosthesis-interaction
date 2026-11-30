@@ -37,6 +37,7 @@ classdef CMAES_optimization < Base_optimization
     % - restart()                                % IPOP-CMA-ES restart
 
     properties
+        parameterBounds = [-5, 5]
         recordOfBig3              % 3x1 struct (fit/arx/arz) — RECORD ONLY
         recordForBestParticle     % 1x1 struct (fit/arx)     — RECORD ONLY
         arx                       % current-generation samples in x-space
@@ -61,6 +62,7 @@ classdef CMAES_optimization < Base_optimization
         function obj = CMAES_optimization(initPara, sigma, Nworkers)
             % Construct optimizer and initialize all strategy parameters.
             initPara = initPara(:);
+            initPara = min(max(initPara, obj.parameterBounds(1)), obj.parameterBounds(2));
             obj.lambda0       = 4 + floor(3*log(length(initPara)));
             obj.sigma0        = sigma;
             obj.xmean0        = initPara;
@@ -162,29 +164,15 @@ classdef CMAES_optimization < Base_optimization
             arz = randn(obj.optParaNum, obj.core.lambda);
             arx = obj.core.xmean + obj.core.sigma * BD * arz;
 
-            % First generation: keep one elitist copy of the mean for safety.
-            % NOTE: arz(:,1) stays as a random sample, so the algebraic
-            % invariant arx = xmean + sigma*BD*arz is intentionally NOT
-            % enforced for k=1 in g==0 (same convention as Hansen's
-            % purecmaes.m). That column will be excluded from the recombination
-            % unless it ends up in the top-mu by fitness.
             if g == 0
                 arx(:, 1) = obj.core.xmean;
+                arz(:, 1) = 0;
             end
 
-            % ---------------------------------------------------------------
-            % Box-constraint clipping is INTENTIONALLY DISABLED here so that
-            % the invariant  arx = xmean + sigma*B*diag(diagD)*arz  holds
-            % exactly. If clipping is re-enabled in the future, you MUST
-            % recompute the corresponding  arz_clipped =
-            %     diag(1./diagD)*B'*(arx_clipped - xmean)/sigma
-            % before passing arz into update_core(); otherwise the rank-one
-            % and rank-mu updates will be evaluated in an inconsistent
-            % coordinate frame.
-            % ---------------------------------------------------------------
-            % for i = 1 : obj.core.lambda
-            %     arx(:, i) = obj.fix_parameters(arx(:, i));
-            % end
+            lb = obj.parameterBounds(1);
+            ub = obj.parameterBounds(2);
+            arx = min(max(arx, lb), ub);
+            arz = (obj.core.B' * (arx - obj.core.xmean)) ./ obj.core.diagD / obj.core.sigma;
 
             obj.arx = arx;
             obj.arz = arz;

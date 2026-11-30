@@ -1,21 +1,37 @@
-function s = prepare_fresh_start(projName)
+function s = prepare_fresh_start(projName, motionData)
 % Name: prepare_fresh_start
 % Description: Set up a fresh CMA-ES optimisation run for the muscle-reflex
-%   predictive simulation.  Reads initial kinematics and joint moments from
-%   UN.sto, runs iterative static optimisation to obtain initial muscle
-%   activations (a_opt), loads the LASSO controller, and initialises the
-%   CMA-ES optimiser.  Returns a single struct s with all fields needed by
-%   the main optimisation loop.
+%   predictive simulation.  Loads the LASSO controller from motionData,
+%   reads initial kinematics and joint moments from the per-experiment
+%   initial-state .sto recorded in that controller file (lasso.initStatePath,
+%   packed by write_init_state_sto), runs iterative static optimisation to
+%   obtain initial muscle activations (a_opt), and initialises the CMA-ES
+%   optimiser.  Returns a single struct s with all fields needed by the main
+%   optimisation loop.
 %
 % Input:
-%   projName  - model base name (e.g. 'human0714')
+%   projName   - model base name (e.g. 'human0714')
+%   motionData - path to the LASSO identification result .mat (this is the
+%                former internal variable lassoFile, now an input), e.g.
+%                'results/lasso_controller_result_moco.mat'.  Alternatives:
+%                  ..._moco_consensus_knee.mat : knee rule, NO stability
+%                      selection -> 84 parameters (held-out RMSE 0.030)
+%                  ..._moco_consensus_pi70.mat : tolSelect + stability
+%                      pi>=0.7 -> 175 parameters (held-out +8.5%)
+%                  ..._moco_consensus.mat : majority consensus -> 247 params
 %
 % Output struct fields:
 %   optCfg, simConfig, initPose, a_opt, modelStaticProp, ...
 %   reflexParamMap, reflexTemplate, initPara, sigma, ...
 %   optConfig, nWorkers, histLen, bestFits, computationLoad, ...
 %   g, gAtRestartStart, lastImprovementGen, bestFitEver, ...
-%   softBoostTriggered, restartCount, stop, lassoFile
+%   softBoostTriggered, restartCount, stop, lassoFile, initStatePath
+
+if nargin < 2 || isempty(motionData)
+    error('prepare_fresh_start:motionDataRequired', ...
+        ['motionData (path to the LASSO identification result .mat) is ' ...
+         'required, e.g. ''results/lasso_controller_result_moco.mat''.']);
+end
 
 %% ---- reproducibility configuration ----
 optCfg.rngSeed         = 2026;
@@ -41,9 +57,26 @@ simConfig.saveSTO  = 1;
 simConfig.speed    = 1.0;
 simConfig.slope    = 0;
 
-%% ---- read initial kinematics and joint moments from UN.sto ----
-stoPath = 'Sparse Group LASSO Validation\UN.sto';
-assert(isfile(stoPath), 'UN.sto not found: %s', stoPath);
+%% ---- LASSO linear-phase controller initialisation ----
+% Structure (0-1 mask) and initial values for CMA-ES.  motionData is the
+% renamed lassoFile input; the internal name is kept for checkpoint compat.
+lassoFile = motionData;
+[initPara, reflexParamMap, reflexTemplate, initStatePath] = ...
+    load_lasso_reflex_controller(lassoFile);
+
+%% ---- read initial kinematics and joint moments ----
+% Per-experiment initial state packed by the LASSO identification
+% (write_init_state_sto, first frame of that group's analysis window).
+% No longer hard-coded to UN.sto.
+if isempty(initStatePath)
+    error('prepare_fresh_start:noInitStatePath', ...
+        ['LASSO file "%s" has no initStatePath field. Re-run the LASSO ' ...
+         'identification (Adaptive_LASSO_MocoInverse.m) to generate the ' ...
+         'per-experiment initial state.'], lassoFile);
+end
+stoPath = initStatePath;
+assert(isfile(stoPath), 'Initial-state file not found: %s', stoPath);
+fprintf('[init] reading initial state from %s\n', stoPath);
 
 fid = fopen(stoPath, 'r');
 for k = 1:6, fgetl(fid); end
@@ -85,19 +118,14 @@ fprintf('[%s] Running iterative static optimisation ...\n', char(datetime));
 a_opt = iterative_static_optimization(projName, initPose, dofNames, ...
     tauTarget, tauLimit, soCoordNames);
 
-%% ---- LASSO linear-phase controller initialisation ----
-% Structure (0-1 mask) and initial values for CMA-ES.  Alternatives:
-%   ..._moco_consensus_knee.mat : knee rule, NO stability selection
-%                                 -> 84 parameters (held-out RMSE 0.030)
-%   ..._moco_consensus_pi70.mat : tolSelect + stability pi>=0.7
-%                                 -> 175 parameters (held-out +8.5%)
-%   ..._moco_consensus.mat      : majority consensus -> 247 parameters
-lassoFile = fullfile('results', 'lasso_controller_result_moco_consensus_knee.mat');
-[initPara, reflexParamMap, reflexTemplate] = ...
-    load_lasso_reflex_controller(lassoFile);
-
+%% ---- CMA-ES optimiser initialisation ----
 sigma = 0.02;
 optConfig = CMAES_optimization(initPara, sigma, nWorkers);
+if ~isequal(initPara, optConfig.core.xmean)
+    warning('prepare_fresh_start:boundedInitialParameters', ...
+        'The legacy LASSO artifact exceeds [-5,5]; clipping the CMA-ES initial mean. Re-identify it with bounded LASSO.');
+    initPara = optConfig.core.xmean;
+end
 
 %% ---- history arrays & loop bookkeeping ----
 histLen = (optCfg.maxRestarts + 1) * (optCfg.patience + 50) + 200;
@@ -135,6 +163,7 @@ s.softBoostTriggered  = softBoostTriggered;
 s.restartCount        = restartCount;
 s.stop                = stop;
 s.lassoFile           = lassoFile;
+s.initStatePath       = stoPath;
 s.dofNames            = dofNames;
 
 end

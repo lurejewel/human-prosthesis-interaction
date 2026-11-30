@@ -307,6 +307,8 @@ if opts.saveResults
     ensure_dir(opts.outFile);
     ensure_dir(opts.diagFile);
     lasso = lassoFinal;
+    % per-experiment initial state for prepare_fresh_start (pack if absent)
+    lasso.initStatePath = ensure_init_state_path();
     save(opts.outFile, 'lasso');
     save(opts.diagFile, 'R', '-v7.3');
     if opts.verbose

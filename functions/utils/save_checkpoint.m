@@ -2,7 +2,7 @@ function save_checkpoint(checkpointFile, g, gAtRestartStart, lastImprovementGen,
                         bestFitEver, softBoostTriggered, restartCount, stop, ...
                         bestFits, computationLoad, optConfig, optCfg, projName, ...
                         reflexParamMap, reflexTemplate, initPara, sigma, nWorkers, ...
-                        simConfig, initPose, dofNames, lassoFile, a_opt)
+                        simConfig, initPose, dofNames, lassoFile, a_opt, initStatePath)
 % Name: save_checkpoint
 % Description: Save all CMA-ES optimization state for crash recovery.
 %   Call this periodically (e.g. every 10 generations) and at the end of
@@ -59,6 +59,14 @@ if exist('lassoFile', 'var') && ~isempty(lassoFile)
     ckp.lassoFile = lassoFile;
 else
     ckp.lassoFile = '';
+end
+
+% optional per-experiment initial-state path (traceability; resume itself
+% uses the stored initPose / a_opt, not the .sto)
+if exist('initStatePath', 'var') && ~isempty(initStatePath)
+    ckp.initStatePath = initStatePath;
+else
+    ckp.initStatePath = '';
 end
 
 % static-optimisation initial activations (may be empty if not computed)
