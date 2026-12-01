@@ -9,7 +9,7 @@ when loading a LASSO-informed sparse linear-phase controller.
 
 Any name is fine (e.g., `lasso_controller_result.mat`).  
 The file must be placed under `results/` and the path must match the variable
-`lassoFile` set in `demo_predictiveForwardSimulation_humanModel.m`.
+`lassoFile` set in `main.m`.
 
 ---
 

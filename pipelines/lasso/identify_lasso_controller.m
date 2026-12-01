@@ -214,7 +214,7 @@ plot_full_data_knee(fit, kneeFigFile);
 print_controller_parameters(lasso, fit);
 
 fprintf('\n[knee-figure] %s\n', kneeFigFile);
-fprintf('\nDone. Next: demo_predictiveForwardSimulation_humanModel with trialDir = ''%s''\n', p.trialDir);
+fprintf('\nDone. Next: main with trialDir = ''%s''\n', p.trialDir);
 fprintf('=====================================================================\n');
 diary off;
 end

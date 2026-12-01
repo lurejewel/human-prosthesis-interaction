@@ -54,7 +54,7 @@ experimental data and then refined by CMA-ES inside the forward-dynamics loop.
 
 ```
 .
-├── demo_predictiveForwardSimulation_humanModel.m   % Main entry: set trialDir, run CMA-ES
+├── main.m   % Main entry: set trialDir, run CMA-ES
 ├── assets/                                         % Marker sets, IK/ID data, muscle CSV
 ├── model/                                          % OpenSim .osim model + geometry
 │   ├── human0918.osim                              %   18-muscle predictive model (active)
@@ -108,7 +108,7 @@ groups by changing only `trialDir` in the demo / pipeline calls.
 ### 1. Full optimisation (IPOP-CMA-ES)
 
 ```matlab
-demo_predictiveForwardSimulation_humanModel
+main
 ```
 
 On a fresh start, the script:
@@ -246,7 +246,7 @@ The controller type is detected automatically by `ModelInfo.read_muscleReflex_ar
 | **LASSO sparse linear** (active) | Set `reflexParamMap` and `reflexTemplate` (loaded from `results/lasso_controller_result.mat`) | Variable — sum over groups of `nnz(mask{g}) + 9` |
 | **Legacy hand-crafted** (deprecated) | No longer functional; code retained for reference only | 28 (fixed) |
 
-The LASSO path is active in the current `demo_predictiveForwardSimulation_humanModel.m`.
+The LASSO path is active in the current `main.m`.
 
 ### LASSO controller: grouped vs. legacy format
 

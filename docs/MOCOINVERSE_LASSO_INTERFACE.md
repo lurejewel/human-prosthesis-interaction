@@ -18,7 +18,7 @@ build_lasso_dataset.m        ← 新接口（本文档）
 identify_lasso_controller.m           ← 新 LASSO main
         │  results/lasso_controller_result_moco.mat
         ▼
-demo_predictiveForwardSimulation_humanModel.m（CMA-ES 预测仿真）
+main.m（CMA-ES 预测仿真）
 ```
 
 旧的 `UN.sto → Adaptive_LASSO_StanceSwing.m` 路径完全保留，未被修改。
@@ -137,7 +137,7 @@ pipelines/lasso/identify_lasso_controller.log
 
 `lasso_controller_result_moco.mat` 的 `lasso` 变量与旧格式相同（grouped v2），
 `load_lasso_reflex_controller.m` 可直接读取。把
-`demo_predictiveForwardSimulation_humanModel.m` /
+`main.m` /
 `prepare_fresh_start.m` 里的 `lassoFile` 指向这个文件即可。
 
 > 默认不覆盖旧的 `results/lasso_controller_result.mat`，避免破坏 UN.sto 基准。

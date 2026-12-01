@@ -1,5 +1,5 @@
 % -------------------------------------------------------------------------
-% Name: demo_predictiveForwardSimulation_humanModel.m
+% Name: main.m
 % Author(s): Jin Wei, Peking U. wjin24@stu.pku.edu.cn
 % Description: Functional validation script of the predictive,
 % experimental-data-free, muscle-reflex-based musculoskeletal model.

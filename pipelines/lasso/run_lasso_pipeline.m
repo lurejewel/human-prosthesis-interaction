@@ -28,6 +28,6 @@ fprintf('\n=====================================================================
 fprintf(' [%s] LASSO pipeline complete.\n', p.name);
 fprintf('   controller    : %s\n', fullfile(p.lassoOut, 'lasso_controller.mat'));
 fprintf('   initial state : %s\n', lasso.initStatePath);
-fprintf('   next          : demo_predictiveForwardSimulation_humanModel (trialDir = ''%s'')\n', p.trialDir);
+fprintf('   next          : main (trialDir = ''%s'')\n', p.trialDir);
 fprintf('=====================================================================\n');
 end

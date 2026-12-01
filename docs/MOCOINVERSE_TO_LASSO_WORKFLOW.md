@@ -52,7 +52,7 @@ build_lasso_dataset.m
 identify_lasso_controller.m
         │  results/lasso_controller_result_moco.mat
         ▼
-demo_predictiveForwardSimulation_humanModel.m
+main.m
         │  CMA-ES 预测仿真
         ▼
 kinematics / kinetics / biomechanics / 最优反射参数
@@ -1288,7 +1288,7 @@ pipelines/lasso/identify_lasso_controller.log
 
 ### 8.4 接入预测仿真
 
-把 `demo_predictiveForwardSimulation_humanModel.m` /
+把 `main.m` /
 `prepare_fresh_start.m` 里的：
 
 ```matlab
