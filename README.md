@@ -326,6 +326,14 @@ The optimisation terminates when:
 
 ---
 
+## Recent Changes (v3.0)
+
+v3.0 把框架重构为**多实验组、实测数据驱动**的管线：每组实验是自包含的
+trial 文件夹（`experiments/<TRIAL>/`），组名由目录名自动派生；LASSO 辨识
+加入 [−5,5] 硬界限与解剖学软先验；每组从自己的第一帧初值出发
+（`initStatePath` 闭环）；入口更名为 `main.m`。完整 v2.0 → v3.0 变更见
+[`CHANGELOG.md`](CHANGELOG.md)。
+
 ## Recent Changes (v2.3)
 
 v2.3 adds an **experimental-data-informed front end** on top of the v2.2
