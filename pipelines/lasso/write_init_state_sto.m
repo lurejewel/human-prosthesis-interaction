@@ -44,7 +44,7 @@ function write_init_state_sto(outFile, ds)
 % Inputs
 % ------
 %   outFile - destination .sto path (per experiment, e.g.
-%             moco_dataset/SQR_walking_init_state.sto)
+%             lasso/SQR_walking_init_state.sto)
 %   ds      - dataset struct from moco_lasso_dataset.mat (fields used:
 %             time, q, qdot, qNames, rawActivation, rawExcitation,
 %             muscleNames, phase.stateR/stateL, meta.modelFile)
