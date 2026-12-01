@@ -11,11 +11,11 @@ MocoInverse（experiments/moco/moco_inverse.py）
         │  ik_radians.mot（运动学）
         │  grf_window_*.mot（GRF）
         ▼
-moco_inverse_to_lasso_dataset.m        ← 新接口（本文档）
+build_lasso_dataset.m        ← 新接口（本文档）
         │  moco_lasso_dataset.sto
         │  moco_lasso_dataset.mat
         ▼
-Adaptive_LASSO_MocoInverse.m           ← 新 LASSO main
+identify_lasso_controller.m           ← 新 LASSO main
         │  results/lasso_controller_result_moco.mat
         ▼
 demo_predictiveForwardSimulation_humanModel.m（CMA-ES 预测仿真）
@@ -27,7 +27,7 @@ demo_predictiveForwardSimulation_humanModel.m（CMA-ES 预测仿真）
 
 ## 1. 为什么需要新接口
 
-旧的 LASSO 输入 `Sparse Group LASSO Validation/UN.sto` 来自 SCONE，已经包含
+旧的 LASSO 输入 `pipelines/lasso/UN.sto` 来自 SCONE，已经包含
 LASSO 需要的全部列：
 
 ```text
@@ -56,8 +56,8 @@ MocoInverse 的输出不是这个格式：
 
 | 文件 | 作用 |
 |------|------|
-| `Sparse Group LASSO Validation/moco_inverse_to_lasso_dataset.m` | 接口主脚本：读 Moco 解、IK、GRF，清洗 excitation，算特征，写 LASSO-ready `.sto` / `.mat` |
-| `Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse.m` | 新 LASSO main；输出 `results/lasso_controller_result_moco.mat` |
+| `pipelines/lasso/build_lasso_dataset.m` | 接口主脚本：读 Moco 解、IK、GRF，清洗 excitation，算特征，写 LASSO-ready `.sto` / `.mat` |
+| `pipelines/lasso/identify_lasso_controller.m` | 新 LASSO main；输出 `results/lasso_controller_result_moco.mat` |
 | `read_sto_mot_table.m` | 纯 MATLAB 的 `.sto/.mot` 读取器（不依赖 OpenSim MATLAB 接口） |
 | `read_moco_inverse_solution.m` | 从 Moco 解中解析 `/forceset/<muscle>`、`/activation`、`/jointset/.../value|speed` |
 | `clean_excitation_signals.m` | despike + 零相位低通；target 始终是 cleaned raw excitation |
@@ -75,7 +75,7 @@ MocoInverse 的输出不是这个格式：
 
 ### 3.1 生成 LASSO 数据集
 
-编辑 `moco_inverse_to_lasso_dataset.m` 顶部的 `CONFIG`：
+编辑 `build_lasso_dataset.m` 顶部的 `CONFIG`：
 
 ```matlab
 solutionFile = fullfile(repoRoot,'experiments','moco','outputs', ...
@@ -96,11 +96,11 @@ targetDt     = 0.01;
 然后：
 
 ```matlab
-cd('Sparse Group LASSO Validation')
-moco_inverse_to_lasso_dataset
+cd('pipelines/lasso')
+build_lasso_dataset
 ```
 
-输出在 `Sparse Group LASSO Validation/moco_dataset/`：
+输出在 `pipelines/lasso/moco_dataset/`：
 
 ```text
 moco_lasso_dataset.sto
@@ -115,8 +115,8 @@ moco_lasso_dataset_report.txt
 ### 3.2 拟合 LASSO 控制器
 
 ```matlab
-cd('Sparse Group LASSO Validation')
-Adaptive_LASSO_MocoInverse
+cd('pipelines/lasso')
+identify_lasso_controller
 ```
 
 输出：
@@ -125,7 +125,7 @@ Adaptive_LASSO_MocoInverse
 results/lasso_controller_result_moco.mat
 results/lasso_moco_fit_diagnostics.mat
 results/lasso_sparsity_knee.png
-Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse.log
+pipelines/lasso/identify_lasso_controller.log
 ```
 
 这一步是**全量数据辨识**，不需要先运行 stability selection。每个 muscle/phase

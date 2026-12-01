@@ -54,21 +54,35 @@ experimental data and then refined by CMA-ES inside the forward-dynamics loop.
 
 ```
 .
-├── demo_predictiveForwardSimulation_humanModel.m   % Main entry script
+├── demo_predictiveForwardSimulation_humanModel.m   % Main entry: set trialDir, run CMA-ES
 ├── assets/                                         % Marker sets, IK/ID data, muscle CSV
 ├── model/                                          % OpenSim .osim model + geometry
-│   ├── human0714.osim                              %   14-muscle model (legacy)
-│   ├── human0918.osim                              %   18-muscle model (active)
-│   └── coupled_human-prosthesis_model.osim         %   prosthesis-coupled variant
-├── results/                                        % Optimisation output (.mat), simulation logs, checkpoint
+│   ├── human0918.osim                              %   18-muscle predictive model (active)
+│   └── ...                                         %   legacy / prosthesis variants
 ├── functions/
 │   ├── core/          % Simulation pipeline, CMA-ES, controllers, SO, fitness
-│   └── utils/         % I/O helpers (sto/trc/mat), checkpoint, vector conversion
-├── tests/              % Unit + validation tests (SO, LASSO, muscle moments, inverse dynamics)
-├── docs/               % Format specifications
-├── Sparse Group LASSO Validation/  % LASSO fitting experiments + UN.sto reference data
+│   └── utils/         % I/O helpers, checkpoint, vector conversion
+├── pipelines/                                      % Shared pipeline code (all stages)
+│   ├── preprocess/    % GRF/IK/sEMG filtering masters + setup_group_pipeline.py
+│   ├── moco/          % MocoInverse solver (moco_inverse.py) + B-form outer loop
+│   └── lasso/         % trial_paths.m, build_lasso_dataset.m,
+│                      % identify_lasso_controller.m, identify_lasso_stability.m,
+│                      % run_lasso_pipeline.m, fitting helpers, write_init_state_sto.m
+├── experiments/data/<TRIAL>/                       % Self-contained experiment groups
+│   ├── (raw .trc/.mot/.csv, *_simbody.osim, copied pipeline scripts)
+│   ├── steady_state_summary.json                   %   analysis window
+│   ├── moco_outputs/                               %   Moco solution, ik_radians, grf_window
+│   ├── lasso/                                      %   dataset, controller, <TRIAL>_init_state.sto
+│   └── sim/                                        %   CMA-ES checkpoint, opt_result
+├── results/                                        % Legacy archive (pre-refactor outputs)
+├── tests/                                          % Unit + validation tests; fixtures/UN.sto
+├── docs/                                           % Format specifications
 └── README.md
 ```
+
+**Experiment name is never hard-coded**: `trial_paths.m` (MATLAB) and
+`trial_paths.py` (Python) both derive it from `basename(trialDir)`.  Switch
+groups by changing only `trialDir` in the demo / pipeline calls.
 
 ---
 
@@ -162,41 +176,45 @@ for both legacy per-phase and grouped controller formats.
 
 ### 6. MocoInverse → LASSO (measured Vicon/GRF/sEMG data)
 
-The old `UN.sto → LASSO` path is unchanged.  For measured-data MocoInverse
-results, run the new two-stage interface:
+Each experiment group is a self-contained trial folder under
+`experiments/data/` (e.g. `SQR_walking`, `JW_walking1p0`).  After the Moco
+stage has produced `<trial>/moco_outputs/`, run the LASSO stage with ONE
+call — the experiment name is `basename(trialDir)`, resolved automatically
+by `trial_paths.m`:
 
 ```matlab
-cd('Sparse Group LASSO Validation')
-moco_inverse_to_lasso_dataset   % Moco solution + IK + GRF -> LASSO-ready dataset
-Adaptive_LASSO_MocoInverse      % full-data knee selection; no stability selection required
+addpath(genpath('pipelines'))
+run_lasso_pipeline('experiments/data/JW_walking1p0')
+% = build_lasso_dataset(trialDir)  ->  <trial>/lasso/moco_lasso_dataset.*
+% + identify_lasso_controller(trialDir)
+%     -> <trial>/lasso/lasso_controller.mat  (with lasso.initStatePath)
+%     -> <trial>/lasso/<TRIAL>_init_state.sto  (first frame, UN.sto-named columns)
 ```
+
+Then set `trialDir` in the demo to the same folder and run CMA-ES; the demo
+reads `<trial>/lasso/lasso_controller.mat` and writes checkpoint/opt_result
+to `<trial>/sim/`.
 
 The full-data identification uses per-muscle/phase knee selection, hard
 `[-5,5]` bounds for beta and bias, and a `26×9` soft penalty matrix `Q`:
 self length/force feedback = 1, other allowed feedback = 2, and
 non-associated joint angle/velocity = 10.  `Q` affects structure selection,
-not the final unpenalised refit.  In addition to the controller and fit
-diagnostics, the script prints every selected gain and bias and writes
-`results/lasso_sparsity_knee.png`.  Point `prepare_fresh_start.m`'s
-`lassoFile` to `results/lasso_controller_result_moco.mat` before starting
-CMA-ES with a fresh checkpoint.
+not the final unpenalised refit.  Every selected gain and bias is printed;
+`<trial>/lasso/lasso_sparsity_knee.png` shows the Pareto paths.
 
-`moco_inverse_to_lasso_dataset.m` reconstructs `fiber_length_norm` /
-`mtu_force_norm` with `human0918.osim`, rebuilds stance/swing from GRF, and
-cleans the raw excitation (Hampel despike + zero-phase low-pass).  The formal
-MocoInverse result must contain excitation; if it is missing the interface
-errors instead of reconstructing it.  See
-[`docs/MOCOINVERSE_LASSO_INTERFACE.md`](docs/MOCOINVERSE_LASSO_INTERFACE.md) for
-the short contract and the list of new `.m` files, and
-[`docs/MOCOINVERSE_TO_LASSO_WORKFLOW.md`](docs/MOCOINVERSE_TO_LASSO_WORKFLOW.md)
-for the detailed end-to-end workflow, equations, parameter tables and
-troubleshooting.
+`build_lasso_dataset.m` reconstructs `fiber_length_norm` / `mtu_force_norm`
+with `human0918.osim` (the predictive model, NOT the trial's `*_simbody.osim`),
+rebuilds stance/swing from GRF, and cleans the raw excitation (Hampel
+despike + zero-phase low-pass).  The Moco solution must contain excitation;
+if it is missing the interface errors instead of reconstructing it.  See
+[`docs/MOCOINVERSE_LASSO_INTERFACE.md`](docs/MOCOINVERSE_LASSO_INTERFACE.md) and
+[`docs/MOCOINVERSE_TO_LASSO_WORKFLOW.md`](docs/MOCOINVERSE_TO_LASSO_WORKFLOW.md).
 
 ### 7. 可选：多随机种子一致性结构辨识（stability selection）
 
 ```matlab
-cd('Sparse Group LASSO Validation')
-Adaptive_LASSO_MocoInverse_Stability
+identify_lasso_stability('experiments/data/SQR_walking')                 % majority consensus
+identify_lasso_stability('experiments/data/SQR_walking', struct('variant','kneerule'))
 ```
 
 同一份实验数据、同一套辨识程序（超参不变），用 `nSeeds`（默认 20）个随机
@@ -211,9 +229,10 @@ K 个 26×9 的 0-1 结构。按逐条目入选频率 π 做**多数投票**得�
 - 若最大一致簇占比低于 `minDominantFraction`（默认 0.6），说明这份数据
   没有唯一可辨识的结构，脚本会报警而不是硬选一个。
 
-输出 `results/lasso_controller_result_moco_consensus.mat`（可直接替换
-`lassoFile`）与 `results/lasso_stability_diagnostics.mat`（π、Jaccard、
-聚类、每个种子的 mask……）。详见
+输出 `<trial>/lasso/lasso_controller_consensus.mat`（可直接作为 demo 的
+`motionData`）与 `<trial>/lasso/lasso_stability_diagnostics.mat`（π、Jaccard、
+聚类、每个种子的 mask……）。`variant='kneerule'` 复现旧 run_kneerule 预设
+（stability 规则 + π≥0.7 + 逐肌肉组 Kneedle），输出文件名带 `_kneerule` 后缀。详见
 [`docs/LASSO_STABILITY_IDENTIFICATION.md`](docs/LASSO_STABILITY_IDENTIFICATION.md)。
 
 ---

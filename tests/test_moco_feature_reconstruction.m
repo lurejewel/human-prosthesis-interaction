@@ -43,7 +43,7 @@ clear; clc;
 % 测试脚本假定从仓库根目录运行；用 mfilename 推导 repoRoot，避免依赖 pwd。
 here = fileparts(mfilename('fullpath'));
 repoRoot = fileparts(here);
-addpath(fullfile(repoRoot, 'Sparse Group LASSO Validation'));
+addpath(fullfile(repoRoot, 'pipelines/lasso'));
 addpath(fullfile(repoRoot, 'functions'));
 
 simFile = fullfile(repoRoot, 'results', 'sim_result_2026-07-27_15-39-45.sto');

@@ -16,7 +16,7 @@ import org.opensim.modeling.*
 [scriptDir, ~, ~] = fileparts(mfilename('fullpath'));
 projectRoot = fullfile(scriptDir, '..');
 
-stoPath     = fullfile(projectRoot, 'Sparse Group LASSO Validation', 'UN.sto');
+stoPath     = fullfile(projectRoot, 'pipelines/lasso', 'UN.sto');
 resultsDir  = fullfile(projectRoot, 'results');
 if ~exist(resultsDir, 'dir'), mkdir(resultsDir); end
 

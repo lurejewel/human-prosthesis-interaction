@@ -24,13 +24,22 @@
 % * 如何改变地形（上下坡、上下台阶等）？该方法拓展到基于实验数据的其他运动？
 clear all; close all; clc
 addpath(genpath('assets\'), genpath('model\'), genpath('functions\'), genpath('results\'))
+addpath(genpath('pipelines'))
 projName = 'human0918'; % name of the musculoskeletal model (.osim)
-% LASSO identification result for this experiment group (formerly the
-% hard-coded lassoFile inside prepare_fresh_start).  The file's initStatePath
-% field points to the group's own initial-state .sto (first frame of its
-% analysis window), so switching experiment groups only requires changing
-% this path.
-motionData = fullfile('results', 'lasso_controller_result_moco.mat');
+% Experiment group: data, Moco outputs, LASSO controller, initial state and
+% CMA-ES results all live inside this self-contained trial folder.  The
+% experiment name is basename(trialDir) — resolved automatically everywhere
+% by trial_paths.m.  Switch groups by changing only this line.
+trialDir = fullfile('experiments', 'data', 'SQR_walking');
+% LASSO identification result for this group (from run_lasso_pipeline).
+motionData = fullfile(trialDir, 'lasso', 'lasso_controller.mat');
+if ~isfile(motionData)
+    % legacy central location (pre-refactor runs)
+    motionData = fullfile('results', 'lasso_controller_result_moco.mat');
+    warning('demo:legacyController', ...
+        'Trial controller not found (%s); using legacy %s. Run run_lasso_pipeline(trialDir) to migrate.', ...
+        fullfile(trialDir, 'lasso', 'lasso_controller.mat'), motionData);
+end
 
 %% =======================================================================
 %  CHECKPOINT CONFIGURATION
@@ -38,7 +47,12 @@ motionData = fullfile('results', 'lasso_controller_result_moco.mat');
 %  The checkpoint file is overwritten every 10 generations.
 % =======================================================================
 resumeFromCheckpoint = 0;
-checkpointFile = 'results\checkpoint.mat';
+checkpointFile = fullfile(trialDir, 'sim', 'checkpoint.mat');
+if ~isfile(checkpointFile) && isfile('results\checkpoint.mat')
+    checkpointFile = 'results\checkpoint.mat';  % legacy central checkpoint
+end
+ckpDir = fileparts(checkpointFile);
+if ~exist(ckpDir, 'dir'), mkdir(ckpDir); end
 
 if resumeFromCheckpoint && isfile(checkpointFile)
     % ====================  RESUME FROM CHECKPOINT  ====================
@@ -284,7 +298,9 @@ result.bestReflexParams  = unpack_lasso_reflex_params( ...
     result.bestPara, reflexParamMap, reflexTemplate);
 
 
-outFile = ['results\opt_result_', datestr(now, 'yyyy-mm-dd_HH-MM-SS'), '.mat'];
+simDir = fullfile(trialDir, 'sim');
+if ~exist(simDir, 'dir'), mkdir(simDir); end
+outFile = fullfile(simDir, ['opt_result_', datestr(now, 'yyyy-mm-dd_HH-MM-SS'), '.mat']);
 save(outFile, 'result');
 fprintf('[%s] Optimization finished. %d generations, best fit = %.6g. Saved to %s\n', ...
     char(datetime), g, result.bestFit, outFile);

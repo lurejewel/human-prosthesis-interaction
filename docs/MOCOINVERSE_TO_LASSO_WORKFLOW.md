@@ -14,7 +14,7 @@
 
 - [0. 一句话总览](#0-一句话总览)
 - [1. 输入文件：MocoInverse 结果有哪几种形态](#1-输入文件mocoinverse-结果有哪几种形态)
-- [2. 接口主流程：`moco_inverse_to_lasso_dataset.m`](#2-接口主流程moco_inverse_to_lasso_datasetm)
+- [2. 接口主流程：`build_lasso_dataset.m`](#2-接口主流程build_lasso_datasetm)
 - [3. 特征定义与纤维长度重建](#3-特征定义与纤维长度重建)
 - [4. 噪声、burst 与 excitation 目标构造](#4-噪声burst-与-excitation-目标构造)
 - [5. 相位重建：`detect_stance_from_grf.m`](#5-相位重建detect_stance_from_grfm)
@@ -45,11 +45,11 @@ MocoInverse（experiments/moco/moco_inverse.py）
         │  ik_radians.mot（运动学）
         │  grf_window_*.mot（GRF）
         ▼
-moco_inverse_to_lasso_dataset.m
+build_lasso_dataset.m
         │  moco_lasso_dataset.sto   （SCONE 风格，供旧 reader 使用）
         │  moco_lasso_dataset.mat   （原始/清洗信号、特征、相位、权重、QC）
         ▼
-Adaptive_LASSO_MocoInverse.m
+identify_lasso_controller.m
         │  results/lasso_controller_result_moco.mat
         ▼
 demo_predictiveForwardSimulation_humanModel.m
@@ -106,7 +106,7 @@ excitation**。这种结果不再被接口接受：运行时会直接报 `Missin
 
 ---
 
-## 2. 接口主流程：`moco_inverse_to_lasso_dataset.m`
+## 2. 接口主流程：`build_lasso_dataset.m`
 
 主脚本按 8 个阶段执行。下面按代码顺序说明。
 
@@ -122,7 +122,7 @@ diary(fullfile(outDir, 'moco_lasso_dataset_report.txt'));
 所有输出写到：
 
 ```text
-Sparse Group LASSO Validation/moco_dataset/
+pipelines/lasso/moco_dataset/
 ```
 
 ### 2.2 读 Moco 解与可选额外文件
@@ -614,7 +614,7 @@ excitation + activation 都完整 -> 清洗后拟合
 
 如果之前的 `results/lasso_controller_result_moco.mat` 是在
 `activation_consistent` target 下拟合的，应重新跑
-`Adaptive_LASSO_MocoInverse`，不要直接把它当作最终控制器。
+`identify_lasso_controller`，不要直接把它当作最终控制器。
 
 #### 4.5.2 x 和 a 的关系仍然需要理解（用于 QC）
 
@@ -906,7 +906,7 @@ X_star        = X ./ penaltyWeight
 lambda * sum_j Q(j,m) * w(j) * |beta_j|
 ```
 
-当前 `Adaptive_LASSO_MocoInverse.m` 对 stance/swing 共用一张矩阵。其尺寸由
+当前 `identify_lasso_controller.m` 对 stance/swing 共用一张矩阵。其尺寸由
 `ds.muscleNames` 推导为 `(2×单侧肌肉数+8) × 单侧肌肉数`，关节行和肌肉列
 通过名称查找，不写死为 `26×9`；当前 human0918 数据仍对应 `26×9`：
 
@@ -1236,7 +1236,7 @@ lasso.stability = struct('Pi', {...}, 'mask', {...}, 'modeMask', {...}, ...
 ### 8.1 准备文件
 
 确认以下文件存在（路径在
-[`moco_inverse_to_lasso_dataset.m`](<../Sparse Group LASSO Validation/moco_inverse_to_lasso_dataset.m>)
+[`build_lasso_dataset.m`](<../pipelines/lasso/build_lasso_dataset.m>)
 的 CONFIG 中修改）：
 
 ```text
@@ -1250,8 +1250,8 @@ model/human0918.osim
 ### 8.2 生成数据集
 
 ```matlab
-cd('Sparse Group LASSO Validation')
-moco_inverse_to_lasso_dataset
+cd('pipelines/lasso')
+build_lasso_dataset
 ```
 
 检查控制台：
@@ -1270,7 +1270,7 @@ right stance fraction  : ...   % 由 cal_gait_phase 规则决定
 ### 8.3 拟合 LASSO
 
 ```matlab
-Adaptive_LASSO_MocoInverse
+identify_lasso_controller
 ```
 
 输出：
@@ -1279,12 +1279,12 @@ Adaptive_LASSO_MocoInverse
 results/lasso_controller_result_moco.mat
 results/lasso_moco_fit_diagnostics.mat
 results/lasso_sparsity_knee.png
-Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse.log
+pipelines/lasso/identify_lasso_controller.log
 ```
 
 脚本还会在命令行打印每个选中 mask 条目的 gain、全部 bias、贴边数量和
 平均 refit RMSE。此入口只使用全量数据，不需要先运行
-`Adaptive_LASSO_MocoInverse_Stability.m`。
+`identify_lasso_stability.m`。
 
 ### 8.4 接入预测仿真
 
@@ -1383,8 +1383,8 @@ activation 和 excitation；如果换成 activation-only 的初步解，接口�
 
 | 项目 | 旧路径 | 新路径 |
 |---|---|---|
-| 入口 | `Adaptive_LASSO_StanceSwing.m` | `Adaptive_LASSO_MocoInverse.m` |
-| 数据 | `Sparse Group LASSO Validation/UN.sto` | `moco_dataset/moco_lasso_dataset.sto` |
+| 入口 | `Adaptive_LASSO_StanceSwing.m` | `identify_lasso_controller.m` |
+| 数据 | `pipelines/lasso/UN.sto` | `moco_dataset/moco_lasso_dataset.sto` |
 | 特征来源 | SCONE 已算好的 `fiber_length_norm/mtu_force_norm` | 接口用 human0918 重建 |
 | 相位 | SCONE `leg1_r.state` | GRF 重建 |
 | 目标 | SCONE `.excitation` | 清洗后的 raw excitation |
@@ -1515,7 +1515,7 @@ Fmax 翻倍改变的是**绝对力容量**，不是归一化特征：
 | `iterative_static_optimization.m` | 用 `fopt` 构造 QP，自动用新 Fmax |
 | `forward_simulation.m` | OpenSim 模型自身的力上界自动用新 Fmax |
 | `build_lasso_features_from_kinematics.m` | `fATN = F / getMaxIsometricForce`，自动用新 Fmax |
-| `moco_inverse_to_lasso_dataset.m` | 通过上面的特征函数自动得到 fATN |
+| `build_lasso_dataset.m` | 通过上面的特征函数自动得到 fATN |
 
 所以 **MocoInverse → LASSO 接口本身不需要改代码**。
 
@@ -1523,7 +1523,7 @@ Fmax 翻倍改变的是**绝对力容量**，不是归一化特征：
 
 | 文件/结果 | 是否受 Fmax 特征尺度影响 | 建议 |
 |---|---|---|
-| `Sparse Group LASSO Validation/UN.sto` | 否（归一化力不变） | 不需要缩放；若想得到新模型下的真实力轨迹，重新跑 SCONE |
+| `pipelines/lasso/UN.sto` | 否（归一化力不变） | 不需要缩放；若想得到新模型下的真实力轨迹，重新跑 SCONE |
 | `results/lasso_controller_result.mat` | 否（特征尺度不变） | 可作为 CMA-ES 初值；但闭环动力学变了，应重新优化 |
 | `results/lasso_controller_result_moco.mat` | 否（特征尺度不变） | 同上；可重新拟合 LASSO 做一致性检查 |
 | `results/checkpoint.mat` / `opt_result_*.mat` | 是（`a_opt`、fitness、CMA 状态对应旧力容量） | 不要直接 resume；从 fresh start 跑 |
@@ -1532,9 +1532,9 @@ Fmax 翻倍改变的是**绝对力容量**，不是归一化特征：
 ### 14.6 推荐操作顺序
 
 1. 确认 `model/human0918.osim` 的 Fmax 已经是目标值；
-2. 重新跑 `moco_inverse_to_lasso_dataset`（特征数值应基本不变，用于确认
+2. 重新跑 `build_lasso_dataset`（特征数值应基本不变，用于确认
    fATN/lCEN 没有被非预期地改动）；
-3. 重新跑 `Adaptive_LASSO_MocoInverse`（可选，用于确认系数稳定）；
+3. 重新跑 `identify_lasso_controller`（可选，用于确认系数稳定）；
 4. 旧 UN.sto 路径不需要缩放 `mtu_force_norm`；如果想完全重做，可用新模型
    重新跑 SCONE 后再跑 `Adaptive_LASSO_StanceSwing`；
 5. 备份/删除 `results/checkpoint.mat`，从 fresh start 跑 CMA-ES；

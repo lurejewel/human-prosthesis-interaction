@@ -1,10 +1,12 @@
 # LASSO 稀疏度分析归档（论文素材）
 
+> 2026-12 架构更新：本文档为历史归档。代码已迁至 `pipelines/lasso/`，数据/产物按实验组存放于 `experiments/data/<TRIAL>/`；现行流程见 README §6。
+
 > 目的：回答“这个反射框架要多少参数才够”，并给出可写进论文的证据链。
 >
-> 相关工具：[`analyze_lasso_sparsity.m`](<../Sparse Group LASSO Validation/analyze_lasso_sparsity.m>)、
-> [`plot_lasso_fit_quality.m`](<../Sparse Group LASSO Validation/plot_lasso_fit_quality.m>)、
-> [`compare_bootstrap_resampling.m`](<../Sparse Group LASSO Validation/compare_bootstrap_resampling.m>)
+> 相关工具：[`analyze_lasso_sparsity.m`](<../pipelines/lasso/analyze_lasso_sparsity.m>)、
+> [`plot_lasso_fit_quality.m`](<../pipelines/lasso/plot_lasso_fit_quality.m>)、
+> [`compare_bootstrap_resampling.m`](<../pipelines/lasso/compare_bootstrap_resampling.m>)
 >
 > 方法细节见 [`STABILITY_IDENTIFICATION_EXPLAINED.md`](STABILITY_IDENTIFICATION_EXPLAINED.md)；
 > 符号与 `.mat` 格式见 [`LASSO_STABILITY_IDENTIFICATION.md`](LASSO_STABILITY_IDENTIFICATION.md)。

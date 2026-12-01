@@ -18,7 +18,7 @@ fprintf('=== LASSO stability identification tests ===\n');
 
 thisDir = fileparts(mfilename('fullpath'));
 repoRoot = fileparts(thisDir);
-lassoDir = fullfile(repoRoot, 'Sparse Group LASSO Validation');
+lassoDir = fullfile(repoRoot, 'pipelines/lasso');
 addpath(lassoDir);
 addpath(fullfile(repoRoot, 'functions', 'core'));
 

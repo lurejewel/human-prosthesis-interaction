@@ -1,25 +1,29 @@
-function verify_init_state_pipeline(mode, ctrlFile)
+function verify_init_state_pipeline(trialDir, mode, ctrlFile)
 %VERIFY_INIT_STATE_PIPELINE  Self-check for the per-experiment initial-state
 %   pipeline (write_init_state_sto -> lasso.initStatePath -> prepare_fresh_start).
 %
-%   verify_init_state_pipeline('pack')   % migrate meta, pack, check columns
-%   verify_init_state_pipeline('check')  % loader + prepare_fresh_start + 2nd group
-%   verify_init_state_pipeline('check', ctrlFile)  % same, on a specific
-%                                        % controller .mat (e.g. a temporary
-%                                        % augmented copy while the full
-%                                        % re-identification is still running)
+%   verify_init_state_pipeline(trialDir, 'pack')   % pack + column/value checks
+%   verify_init_state_pipeline(trialDir, 'check')  % loader + prepare_fresh_start
+%                                                  % + second-group contrast
+%   verify_init_state_pipeline(trialDir, 'check', ctrlFile)  % specific controller
 %
-% Run 'pack' first, then re-run Adaptive_LASSO_MocoInverse (separate MATLAB
-% process, because that script starts with `clear`), then run 'check'.
+%   trialDir defaults to experiments/data/SQR_walking.  'pack' requires the
+%   trial's lasso/moco_lasso_dataset.mat (run build_lasso_dataset first);
+%   'check' requires lasso/lasso_controller.mat (run identify_lasso_controller).
+
+if nargin < 1 || isempty(trialDir)
+    trialDir = fullfile('experiments', 'data', 'SQR_walking');
+end
+if nargin < 2 || isempty(mode), mode = 'check'; end
 
 here = fileparts(mfilename('fullpath'));
 repoRoot = fileparts(here);
 cd(repoRoot);
 addpath(genpath('functions'), genpath('model'), genpath('assets'));
-addpath(fullfile(repoRoot, 'Sparse Group LASSO Validation'));
+addpath(fullfile(repoRoot, 'pipelines/lasso'));
 
-dsMat = fullfile(repoRoot, 'Sparse Group LASSO Validation', 'moco_dataset', ...
-    'moco_lasso_dataset.mat');
+p = trial_paths(trialDir);
+dsMat = fullfile(p.lassoOut, 'moco_lasso_dataset.mat');
 S = load(dsMat, 'ds');
 ds = S.ds;
 
@@ -31,19 +35,14 @@ soCoordNames = {'hip_flexion_r','knee_extension_r','ankle_dorsiflexion_r', ...
 
 switch mode
 case 'pack'
-    %% [1] migrate experimentName into legacy dataset meta
-    if ~isfield(ds.meta, 'experimentName') || isempty(ds.meta.experimentName)
-        ds.meta.experimentName = 'SQR_walking';
-        save(dsMat, 'ds', '-v7.3');
-        fprintf('[1] migrated ds.meta.experimentName = SQR_walking\n');
-    else
-        fprintf('[1] experimentName already present: %s\n', ds.meta.experimentName);
-    end
+    %% [1] experiment name must be auto-derived
+    assert(strcmp(ds.meta.experimentName, p.name), ...
+        'ds.meta.experimentName (%s) != basename(trialDir) (%s).', ...
+        ds.meta.experimentName, p.name);
+    fprintf('[1] experimentName auto-derived: %s\n', p.name);
 
     %% [2] pack the first frame
-    expName = ds.meta.experimentName;
-    stoPath = fullfile(repoRoot, 'Sparse Group LASSO Validation', 'moco_dataset', ...
-        [expName '_init_state.sto']);
+    stoPath = fullfile(p.lassoOut, [p.name '_init_state.sto']);
     write_init_state_sto(stoPath, ds);
 
     %% [3] read back and check completeness / values
@@ -77,7 +76,6 @@ case 'pack'
     fprintf('[3] all %d required columns present and finite (%d total columns)\n', ...
         numel(required), numel(colNames));
 
-    % kinematics must equal ds first frame
     for j = 1:numel(dofNames)
         c = find(strcmp(ds.qNames, dofNames{j}), 1);
         assert(abs(dataLine(colMap(dofNames{j})) - ds.q(1, c)) < 1e-8, ...
@@ -86,20 +84,18 @@ case 'pack'
             'u mismatch for %s', dofNames{j});
     end
     fprintf('[3] kinematics match ds first frame (t=%.4f s)\n', ds.time(1));
-    fprintf('PACK OK\n');
+    fprintf('PACK OK (%s)\n', p.name);
 
 case 'check'
-    expName = ds.meta.experimentName;
-    stoPath = fullfile(repoRoot, 'Sparse Group LASSO Validation', 'moco_dataset', ...
-        [expName '_init_state.sto']);
-    motionData = fullfile(repoRoot, 'results', 'lasso_controller_result_moco.mat');
-    if nargin >= 2 && ~isempty(ctrlFile)
+    stoPath = fullfile(p.lassoOut, [p.name '_init_state.sto']);
+    motionData = fullfile(p.lassoOut, 'lasso_controller.mat');
+    if nargin >= 3 && ~isempty(ctrlFile)
         motionData = ctrlFile;
     end
 
     %% [4] loader returns initStatePath
     [~, ~, ~, initStatePath] = load_lasso_reflex_controller(motionData);
-    assert(~isempty(initStatePath), 'lasso.initStatePath is empty after re-identification.');
+    assert(~isempty(initStatePath), 'lasso.initStatePath is empty.');
     assert(strcmp(initStatePath, stoPath), 'initStatePath mismatch: %s', initStatePath);
     fprintf('[4] loader initStatePath OK: %s\n', initStatePath);
 
@@ -118,7 +114,7 @@ case 'check'
         min(s.a_opt), max(s.a_opt));
 
     % prove it is NOT the UN.sto first frame
-    fid = fopen(fullfile(repoRoot, 'Sparse Group LASSO Validation', 'UN.sto'), 'r');
+    fid = fopen(fullfile(repoRoot, 'pipelines/lasso', 'UN.sto'), 'r');
     for k = 1:6, fgetl(fid); end
     hdr = fgetl(fid);
     unLine = str2double(strsplit(fgetl(fid), '\t'));
@@ -139,7 +135,6 @@ case 'check'
     ds2 = ds;
     cHip = find(strcmp(ds2.qNames, 'hip_flexion_r'), 1);
     ds2.q(:, cHip) = ds2.q(:, cHip) + 0.05;
-    ds2.meta.experimentName = 'SYNTH_verify';
     tmpDir = tempdir;
     sto2 = fullfile(tmpDir, 'SYNTH_verify_init_state.sto');
     write_init_state_sto(sto2, ds2);
@@ -154,7 +149,7 @@ case 'check'
     fprintf('[6] second group reads its own sto: hip_flexion_r shifted by +0.05 rad OK\n');
     delete(sto2); delete(mat2);
 
-    fprintf('CHECK OK — pipeline closed loop verified.\n');
+    fprintf('CHECK OK (%s) — pipeline closed loop verified.\n', p.name);
 
 otherwise
     error('Unknown mode: %s (use ''pack'' or ''check'').', mode);

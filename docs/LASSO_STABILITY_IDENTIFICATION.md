@@ -8,10 +8,10 @@
 > （含 π/Jaccard/RMSE 的通俗解释、手算例子、每一步的输入输出、参数手册、FAQ）。
 >
 > 相关代码：
-> [`bootstrap_phase_runs.m`](<../Sparse Group LASSO Validation/bootstrap_phase_runs.m>)、
-> [`consensus_reflex_structure.m`](<../Sparse Group LASSO Validation/consensus_reflex_structure.m>)、
-> [`lasso_stability_identification.m`](<../Sparse Group LASSO Validation/lasso_stability_identification.m>)、
-> [`Adaptive_LASSO_MocoInverse_Stability.m`](<../Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse_Stability.m>)
+> [`bootstrap_phase_runs.m`](<../pipelines/lasso/bootstrap_phase_runs.m>)、
+> [`consensus_reflex_structure.m`](<../pipelines/lasso/consensus_reflex_structure.m>)、
+> [`lasso_stability_identification.m`](<../pipelines/lasso/lasso_stability_identification.m>)、
+> [`identify_lasso_stability.m`](<../pipelines/lasso/identify_lasso_stability.m>)
 
 ---
 
@@ -40,7 +40,7 @@ extractStoMuscleFeatures → 加权 OLS（Huber IRLS）→ adaptive 权重
 → lambda path（零初值 + 确定性 warm start）→ Huber refit
 ```
 
-——**没有任何随机数**（`Sparse Group LASSO Validation/` 下检索
+——**没有任何随机数**（`pipelines/lasso/` 下检索
 `rng|rand|randn|randperm|seed` 零命中）。因此：
 
 > 直接“换 20 个种子跑 20 次”，会得到 20 份**逐位相同**的 mask，
@@ -220,7 +220,7 @@ Pi(entry) >= m/K   或   Pi(entry) <= 1 - m/K
 | `results/lasso_stability_diagnostics.mat` | `R`：`R.replicates`（每个种子的 mask/RMSE/supportSize/seed）、`R.consensus`（全部一致性统计）、`R.fitFinal`（全量重拟合）、`R.rmseDelta`、`R.warnings`、`R.timing` |
 | `results/lasso_stability_checkpoint.mat` | 断点续跑（`options.resumeFromCheckpoint = true` 时复用已完成的种子） |
 | `results/lasso_stability_*.png` | π 热图、mask 频次谱、Jaccard 矩阵、support size 分布、RMSE 对比、π 直方图 |
-| `Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse_Stability.log` | 运行日志 |
+| `pipelines/lasso/identify_lasso_stability.log` | 运行日志 |
 
 `load_lasso_reflex_controller.m` 只读取 `groups(g).beta/bias/mask/phases/label`
 与 `nPhases/phaseIds`，**忽略** `identification` / `stability` 等额外字段，
@@ -231,11 +231,11 @@ Pi(entry) >= m/K   或   Pi(entry) <= 1 - m/K
 ## 7. 运行
 
 ```matlab
-cd('Sparse Group LASSO Validation')
-Adaptive_LASSO_MocoInverse_Stability
+cd('pipelines/lasso')
+identify_lasso_stability
 ```
 
-前提：先跑过 `moco_inverse_to_lasso_dataset.m`（生成
+前提：先跑过 `build_lasso_dataset.m`（生成
 `moco_dataset/moco_lasso_dataset.sto/.mat`）。
 
 关键参数（脚本顶部 CONFIG）：
@@ -343,7 +343,7 @@ lassoFile = fullfile('results', 'lasso_controller_result_moco_consensus.mat');
 
 | 项目 | 旧路径 | 本次新增 |
 |---|---|---|
-| 单次拟合入口 | `Adaptive_LASSO_MocoInverse.m` | 不改（输出文件名不变） |
+| 单次拟合入口 | `identify_lasso_controller.m` | 不改（输出文件名不变） |
 | 拟合函数 | `fit_adaptive_lasso_phase_model.m` | 变为薄 wrapper，签名/默认值/输出**完全不变** |
 | 求解器 | `sgl_fit.m` | 只把无条件打印的 summary 改成受 `opts.verbose` 控制（数值不变） |
 | 新 controller | — | `lasso_controller_result_moco_consensus.mat` |
@@ -426,7 +426,7 @@ swing 1532 帧 / 27 段。
    特征的最优 RMSE 只能到 0.019。前者是“恢复生成系数”，后者是“近似富信号”。
 3. **247 ≠ 全开**：它是每肌肉-相位平均 13 项（26 项里的一半）。
 
-实测的三条曲线（工具：[`analyze_lasso_sparsity.m`](<../Sparse Group LASSO Validation/analyze_lasso_sparsity.m>)）：
+实测的三条曲线（工具：[`analyze_lasso_sparsity.m`](<../pipelines/lasso/analyze_lasso_sparsity.m>)）：
 
 | 选择方式 | 参数 | 训练 RMSE | 留出 RMSE |
 |---|---|---|---|
@@ -451,6 +451,6 @@ swing 1532 帧 / 27 段。
 
 另外，**i.i.d. 重采样会夸大稳定性**（Jaccard 0.67/0.75 vs run-level 0.53/0.59，
 模糊条目几乎减半），但不改变 nnz——所以稳定性只能按 run-level 报告。
-工具：[`compare_bootstrap_resampling.m`](<../Sparse Group LASSO Validation/compare_bootstrap_resampling.m>)。
+工具：[`compare_bootstrap_resampling.m`](<../pipelines/lasso/compare_bootstrap_resampling.m>)。
 完整推导与表格见
 [`STABILITY_IDENTIFICATION_EXPLAINED.md`](STABILITY_IDENTIFICATION_EXPLAINED.md) §7.5–7.6。

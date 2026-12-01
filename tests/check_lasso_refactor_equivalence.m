@@ -31,7 +31,7 @@ if nargin < 1 || isempty(mode)
 end
 thisDir = fileparts(mfilename('fullpath'));
 repoRoot = fileparts(thisDir);
-lassoDir = fullfile(repoRoot, 'Sparse Group LASSO Validation');
+lassoDir = fullfile(repoRoot, 'pipelines/lasso');
 addpath(lassoDir);
 
 if nargin < 2 || isempty(baselineFile)

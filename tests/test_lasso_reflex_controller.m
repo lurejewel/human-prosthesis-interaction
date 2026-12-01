@@ -8,7 +8,7 @@ fprintf('=== LASSO reflex controller tests ===\n');
 thisDir = fileparts(mfilename('fullpath'));
 repoRoot = fileparts(thisDir);
 addpath(fullfile(repoRoot, 'functions', 'core'), ...
-    fullfile(repoRoot, 'Sparse Group LASSO Validation'));
+    fullfile(repoRoot, 'pipelines/lasso'));
 
 tempFile = [tempname, '.mat'];
 
