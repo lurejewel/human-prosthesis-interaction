@@ -30,7 +30,7 @@ projName = 'human0918'; % name of the musculoskeletal model (.osim)
 % CMA-ES results all live inside this self-contained trial folder.  The
 % experiment name is basename(trialDir) — resolved automatically everywhere
 % by trial_paths.m.  Switch groups by changing only this line.
-trialDir = fullfile('experiments', 'data', 'SQR_walking');
+trialDir = fullfile('experiments', 'SQR_walking');
 % LASSO identification result for this group (from run_lasso_pipeline).
 motionData = fullfile(trialDir, 'lasso', 'lasso_controller.mat');
 if ~isfile(motionData)

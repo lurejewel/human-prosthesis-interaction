@@ -30,7 +30,7 @@ if nargin < 1 || isempty(diagFile)
 end
 if nargin < 2 || isempty(dsMatFile)
     here = fileparts(mfilename('fullpath'));
-    dsMatFile = fullfile(here, '..', '..', 'experiments', 'data', 'SQR_walking', 'lasso', 'moco_lasso_dataset.mat');
+    dsMatFile = fullfile(here, '..', '..', 'experiments', 'SQR_walking', 'lasso', 'moco_lasso_dataset.mat');
 end
 here = fileparts(mfilename('fullpath'));
 repoRoot = fileparts(here);

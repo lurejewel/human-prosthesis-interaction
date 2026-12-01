@@ -47,7 +47,7 @@ from ik_filter import IK_FILT_MOT                                   # noqa: E402
 # Configuration
 # ---------------------------------------------------------------------------
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "data", "SQR_walking")
+DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "SQR_walking")
 
 MODEL = os.path.join(DATA_DIR, "SQR_simbody.osim")
 ID_SETUP = os.path.join(DATA_DIR, "Setup_InverseDynamics.xml")

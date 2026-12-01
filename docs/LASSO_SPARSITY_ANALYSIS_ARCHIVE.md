@@ -1,6 +1,6 @@
 # LASSO 稀疏度分析归档（论文素材）
 
-> 2026-12 架构更新：本文档为历史归档。代码已迁至 `pipelines/lasso/`，数据/产物按实验组存放于 `experiments/data/<TRIAL>/`；现行流程见 README §6。
+> 2026-12 架构更新：本文档为历史归档。代码已迁至 `pipelines/lasso/`，数据/产物按实验组存放于 `experiments/<TRIAL>/`；现行流程见 README §6。
 
 > 目的：回答“这个反射框架要多少参数才够”，并给出可写进论文的证据链。
 >

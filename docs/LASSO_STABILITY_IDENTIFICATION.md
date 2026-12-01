@@ -369,7 +369,7 @@ lassoFile = fullfile('results', 'lasso_controller_result_moco_consensus.mat');
 ## 13. 本数据上的参考结果（K=20, baseSeed=2026）
 
 输入是 MocoInverse 外层交替迭代**收敛后**的解
-`experiments/moco/outputs/B30_cont2_final.sto`（与
+`pipelines/moco/outputs/B30_cont2_final.sto`（与
 `moco_inverse_solution_B30_cont2_u021_merged.sto` **MD5 相同**）。
 `moco_lasso_dataset.sto`：3001 帧 @100 Hz，有效 2991；stance 1468 帧 / 26 段，
 swing 1532 帧 / 27 段。

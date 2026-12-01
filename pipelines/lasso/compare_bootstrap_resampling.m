@@ -22,7 +22,7 @@ function C = compare_bootstrap_resampling(stoFile, nSeeds)
 
 if nargin < 1 || isempty(stoFile)
     here = fileparts(mfilename('fullpath'));
-    stoFile = fullfile(here, '..', '..', 'experiments', 'data', 'SQR_walking', 'lasso', 'moco_lasso_dataset.sto');
+    stoFile = fullfile(here, '..', '..', 'experiments', 'SQR_walking', 'lasso', 'moco_lasso_dataset.sto');
 end
 if nargin < 2 || isempty(nSeeds)
     nSeeds = 20;
@@ -39,7 +39,7 @@ end
 Rrun = load(diagFile, 'R');
 Rrun = Rrun.R;
 
-S = load(fullfile(here, '..', '..', 'experiments', 'data', 'SQR_walking', 'lasso', 'moco_lasso_dataset.mat'), 'ds');
+S = load(fullfile(here, '..', '..', 'experiments', 'SQR_walking', 'lasso', 'moco_lasso_dataset.mat'), 'ds');
 fitOptions = struct();
 fitOptions.gamma = 1; fitOptions.epsilonOLS = 1e-8; fitOptions.nzTol = 1e-5;
 fitOptions.lambda1 = 0; fitOptions.c = 0.01; fitOptions.rho = 50;

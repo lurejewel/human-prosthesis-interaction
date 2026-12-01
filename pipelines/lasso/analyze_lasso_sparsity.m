@@ -47,7 +47,7 @@ function A = analyze_lasso_sparsity(stoFile, options)
 
 if nargin < 1 || isempty(stoFile)
     here = fileparts(mfilename('fullpath'));
-    stoFile = fullfile(here, '..', '..', 'experiments', 'data', 'SQR_walking', 'lasso', 'moco_lasso_dataset.sto');
+    stoFile = fullfile(here, '..', '..', 'experiments', 'SQR_walking', 'lasso', 'moco_lasso_dataset.sto');
 end
 if nargin < 2 || isempty(options)
     options = struct();

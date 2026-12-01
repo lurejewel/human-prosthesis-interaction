@@ -19,7 +19,7 @@ function A = plot_controller_fit_quality(controllerFile, stoFile, outDir, zoomWi
 %   Defaults
 %   --------
 %   controllerFile = results/lasso_controller_result_moco_consensus_knee.mat
-%   stoFile        = experiments/data/SQR_walking/lasso/moco_lasso_dataset.sto
+%   stoFile        = experiments/SQR_walking/lasso/moco_lasso_dataset.sto
 %   outDir         = results/
 %   zoomWin        = 3 s window, 1/3 into the record
 %   tag            = '' (use e.g. '_knee' or '_pi70' to keep sets apart)
@@ -28,7 +28,7 @@ function A = plot_controller_fit_quality(controllerFile, stoFile, outDir, zoomWi
 %   -------
 %   plot_controller_fit_quality( ...
 %       'results/lasso_controller_result_moco_consensus_knee.mat', ...
-%       'experiments/data/SQR_walking/lasso/moco_lasso_dataset.sto', ...
+%       'experiments/SQR_walking/lasso/moco_lasso_dataset.sto', ...
 %       'results', [], '_knee');
 %
 %   See also load_lasso_reflex_controller, plot_lasso_fit_quality,
@@ -41,7 +41,7 @@ if nargin < 1 || isempty(controllerFile)
         'lasso_controller_result_moco_consensus_knee.mat');
 end
 if nargin < 2 || isempty(stoFile)
-    stoFile = fullfile(here, '..', '..', 'experiments', 'data', 'SQR_walking', 'lasso', 'moco_lasso_dataset.sto');
+    stoFile = fullfile(here, '..', '..', 'experiments', 'SQR_walking', 'lasso', 'moco_lasso_dataset.sto');
 end
 if nargin < 3 || isempty(outDir)
     outDir = fullfile(repoRoot, 'results');

@@ -7,12 +7,12 @@ function verify_init_state_pipeline(trialDir, mode, ctrlFile)
 %                                                  % + second-group contrast
 %   verify_init_state_pipeline(trialDir, 'check', ctrlFile)  % specific controller
 %
-%   trialDir defaults to experiments/data/SQR_walking.  'pack' requires the
+%   trialDir defaults to experiments/SQR_walking.  'pack' requires the
 %   trial's lasso/moco_lasso_dataset.mat (run build_lasso_dataset first);
 %   'check' requires lasso/lasso_controller.mat (run identify_lasso_controller).
 
 if nargin < 1 || isempty(trialDir)
-    trialDir = fullfile('experiments', 'data', 'SQR_walking');
+    trialDir = fullfile('experiments', 'SQR_walking');
 end
 if nargin < 2 || isempty(mode), mode = 'check'; end
 

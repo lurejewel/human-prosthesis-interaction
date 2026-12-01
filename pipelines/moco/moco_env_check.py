@@ -50,7 +50,7 @@ import opensim as osim                                   # noqa: E402
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
-DATA_DIR = os.path.join(REPO_ROOT, "experiments", "data", "SQR_walking")
+DATA_DIR = os.path.join(REPO_ROOT, "experiments", "SQR_walking")
 
 MODEL_FILE = os.path.join(DATA_DIR, "SQR_simbody.osim")
 # 15 Hz filtered kinematics (ik_filter.py); level_walking_ik.mot is the raw one.

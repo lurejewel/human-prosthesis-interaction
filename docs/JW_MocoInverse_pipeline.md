@@ -1,7 +1,7 @@
 # JW_* 七组数据 → MocoInverse 肌肉力：前置流程梳理
 
-对象：`experiments/data/JW_{walking1p0, fastwalking1p4, run, uphillwalking0p8, uphillwalking1p0, downhillwalking0p8, downhillwalking1p0}`。
-参照：`experiments/data/SQR_walking` 已跑通的链路（`experiments/scripts/` + `experiments/moco/`）。
+对象：`experiments/JW_{walking1p0, fastwalking1p4, run, uphillwalking0p8, uphillwalking1p0, downhillwalking0p8, downhillwalking1p0}`。
+参照：`experiments/SQR_walking` 已跑通的链路（`pipelines/preprocess/` + `pipelines/moco/`）。
 环境：`D:\Software\miniconda_py312\envs\opensim_scripting\python.exe`（Python 3.12，含 OpenSim/Moco/CasADi-IPOPT、numpy/scipy/matplotlib）。系统 `C:\Python314` 不可用。
 
 ---
@@ -137,7 +137,7 @@ MocoInverse 内部再把旋转坐标 deg→rad（`prepare_kinematics_radians`）
 
 ## 6. 每组脚本就位与运行
 
-`experiments/scripts/setup_group_pipeline.py` 已把 14 个脚本拷入每组，包括预处理、可视化、`moco_inverse.py`（仅 B-form）和外层驱动 `run_bform_outer.py`。`trial_paths.py` 与各脚本均从所在目录定位输入，输出也全部留在本组目录。
+`pipelines/preprocess/setup_group_pipeline.py` 已把 14 个脚本拷入每组，包括预处理、可视化、`moco_inverse.py`（仅 B-form）和外层驱动 `run_bform_outer.py`。`trial_paths.py` 与各脚本均从所在目录定位输入，输出也全部留在本组目录。
 
 预处理（已完成，若原始数据更新才需重跑）：
 ```
@@ -170,7 +170,7 @@ QC：`check_solution_quality.py`（chatter alt/std >0.15 判不可用）+ `read_
 
 ## 8. 本次新增/修改文件
 
-新增（`experiments/scripts/`）：
+新增（`pipelines/preprocess/`）：
 - `detect_steady_state.py` — 稳定区间判定 + notes.txt
 - `process_semg_jw.py` — JW 多设备 sEMG 预处理
 - `derotate_grf.py` — 坡度组 GRF 台面系倾斜的**纯诊断**报告（禁止改力数据）

@@ -44,10 +44,10 @@ assert(isfolder(trialDir), 'trial_paths:notATrial', ...
     'Trial folder not found: %s', trialDir);
 p.trialDir = trialDir;
 [~, p.name] = fileparts(trialDir);
-p.repoRoot = fullfile(trialDir, '..', '..', '..');
+p.repoRoot = fullfile(trialDir, '..', '..');
 assert(isfolder(fullfile(p.repoRoot, 'model')), ...
     'trial_paths:badLayout', ...
-    'Expected <repo>/experiments/data/<trial>; repo root not found from %s', trialDir);
+    'Expected <repo>/experiments/<trial>; repo root not found from %s', trialDir);
 p.mocoOut  = fullfile(trialDir, 'moco_outputs');
 p.lassoOut = fullfile(trialDir, 'lasso');
 p.simOut   = fullfile(trialDir, 'sim');

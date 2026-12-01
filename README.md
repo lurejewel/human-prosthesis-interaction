@@ -23,7 +23,7 @@ experimental data and then refined by CMA-ES inside the forward-dynamics loop.
 > **Also deprecated (renamed with a `DEPRECATED_` prefix, reference only):**
 > `DEPRECATED_run_B30_outer.py` — early 30 s B30 outer-loop driver, superseded
 > by `run_B30_continue.py`; it has a known shared-segment race because the
-> parallel chunk solves share `experiments/moco/outputs/segments/` (see
+> parallel chunk solves share `pipelines/moco/outputs/segments/` (see
 > [`docs/30s_continuation_runbook.md`](docs/30s_continuation_runbook.md));
 > `functions/utils/DEPRECATED_determine_gait_phase_from_motion.m` — uses the
 > obsolete 3-argument `cal_gait_phase` API and missing `subject01` assets;
@@ -68,7 +68,7 @@ experimental data and then refined by CMA-ES inside the forward-dynamics loop.
 │   └── lasso/         % trial_paths.m, build_lasso_dataset.m,
 │                      % identify_lasso_controller.m, identify_lasso_stability.m,
 │                      % run_lasso_pipeline.m, fitting helpers, write_init_state_sto.m
-├── experiments/data/<TRIAL>/                       % Self-contained experiment groups
+├── experiments/<TRIAL>/                       % Self-contained experiment groups
 │   ├── (raw .trc/.mot/.csv, *_simbody.osim, copied pipeline scripts)
 │   ├── steady_state_summary.json                   %   analysis window
 │   ├── moco_outputs/                               %   Moco solution, ik_radians, grf_window
@@ -177,14 +177,14 @@ for both legacy per-phase and grouped controller formats.
 ### 6. MocoInverse → LASSO (measured Vicon/GRF/sEMG data)
 
 Each experiment group is a self-contained trial folder under
-`experiments/data/` (e.g. `SQR_walking`, `JW_walking1p0`).  After the Moco
+`experiments/` (e.g. `SQR_walking`, `JW_walking1p0`).  After the Moco
 stage has produced `<trial>/moco_outputs/`, run the LASSO stage with ONE
 call — the experiment name is `basename(trialDir)`, resolved automatically
 by `trial_paths.m`:
 
 ```matlab
 addpath(genpath('pipelines'))
-run_lasso_pipeline('experiments/data/JW_walking1p0')
+run_lasso_pipeline('experiments/JW_walking1p0')
 % = build_lasso_dataset(trialDir)  ->  <trial>/lasso/moco_lasso_dataset.*
 % + identify_lasso_controller(trialDir)
 %     -> <trial>/lasso/lasso_controller.mat  (with lasso.initStatePath)
@@ -213,8 +213,8 @@ if it is missing the interface errors instead of reconstructing it.  See
 ### 7. 可选：多随机种子一致性结构辨识（stability selection）
 
 ```matlab
-identify_lasso_stability('experiments/data/SQR_walking')                 % majority consensus
-identify_lasso_stability('experiments/data/SQR_walking', struct('variant','kneerule'))
+identify_lasso_stability('experiments/SQR_walking')                 % majority consensus
+identify_lasso_stability('experiments/SQR_walking', struct('variant','kneerule'))
 ```
 
 同一份实验数据、同一套辨识程序（超参不变），用 `nSeeds`（默认 20）个随机
@@ -332,7 +332,7 @@ v2.3 adds an **experimental-data-informed front end** on top of the v2.2
 predictive core.  The core itself is unchanged: `human0918` (18 muscles,
 9/leg), 26-feature grouped LASSO controller, IPOP-CMA-ES, checkpoint/resume.
 
-- **MocoInverse integration** (`experiments/moco/`): Python/OpenSim Moco
+- **MocoInverse integration** (`pipelines/moco/`): Python/OpenSim Moco
   scripts now solve MocoInverse on measured Vicon/GRF data, optionally with
   sEMG tracking, and export full solutions (activation/excitation,
   residual/reserve actuators), summaries, IK/GRF windows and segment-level

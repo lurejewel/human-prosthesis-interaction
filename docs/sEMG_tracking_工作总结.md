@@ -78,7 +78,7 @@ double error = refValue - (scaleFactor * control);
 插件文件位置：
 
 ```text
-experiments/moco/revgoal/
+pipelines/moco/revgoal/
   MocoReverseScaledControlTrackingGoal.h
   MocoReverseScaledControlTrackingGoal.cpp
   RegisterTypes_revgoal.cpp
@@ -88,7 +88,7 @@ experiments/moco/revgoal/
 
 ### 2.2 Python 接入
 
-`experiments/moco/moco_inverse.py` 增加了：
+`pipelines/moco/moco_inverse.py` 增加了：
 
 - `--emg-rev-goal`
 - `--emg-rev-plugin`
@@ -598,7 +598,7 @@ bounds 均为 \([0.5,2]\)。
 ### 插件
 
 ```text
-experiments/moco/revgoal/
+pipelines/moco/revgoal/
   MocoReverseScaledControlTrackingGoal.h
   MocoReverseScaledControlTrackingGoal.cpp
   RegisterTypes_revgoal.cpp
@@ -609,7 +609,7 @@ experiments/moco/revgoal/
 ### Python
 
 ```text
-experiments/moco/moco_inverse.py
+pipelines/moco/moco_inverse.py
 ```
 
 关键参数：
@@ -625,7 +625,7 @@ experiments/moco/moco_inverse.py
 
 ### 主要输出
 
-`experiments/moco/outputs/` 已清理为 38 个文件，保留以下代表结果、输入和说明：
+`pipelines/moco/outputs/` 已清理为 38 个文件，保留以下代表结果、输入和说明：
 
 ```text
 emg_excitation_199p5_204p0.sto        # sEMG reference input
@@ -770,7 +770,7 @@ B13 逐通道：
 | tib_ant_l | 0.989 | 0.932 | 0.147 |
 | gastroc_l | 0.976 | 0.948 | 0.219 |
 
-完整逐通道 CSV：`experiments/moco/outputs/final_1p5_tracking_report.csv`。
+完整逐通道 CSV：`pipelines/moco/outputs/final_1p5_tracking_report.csv`。
 
 ### 8.4 饱和与 reserves
 

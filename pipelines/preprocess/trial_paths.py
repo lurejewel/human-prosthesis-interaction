@@ -9,7 +9,7 @@ import json
 import os
 
 HERE = os.path.dirname(os.path.abspath(__file__))
-REPO_ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir, os.pardir))
+REPO_ROOT = os.path.abspath(os.path.join(HERE, os.pardir, os.pardir))
 TRIAL = os.path.basename(HERE)
 
 

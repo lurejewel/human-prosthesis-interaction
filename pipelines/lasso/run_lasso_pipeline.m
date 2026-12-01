@@ -7,7 +7,7 @@ function lasso = run_lasso_pipeline(trialDir, opts)
 %   lasso = run_lasso_pipeline(trialDir, opts)
 %
 %   Example:
-%     run_lasso_pipeline('experiments/data/JW_walking1p0')
+%     run_lasso_pipeline('experiments/JW_walking1p0')
 %
 %   opts are forwarded to both stages (build_* uses the data-cleaning
 %   fields, identify_* the fitting fields; see their help).

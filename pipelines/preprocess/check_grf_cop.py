@@ -29,7 +29,7 @@ from scipy.ndimage import label
 from scipy.signal import butter, filtfilt
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "data", "SQR_walking")
+DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "SQR_walking")
 
 RAW_MOT = os.path.join(DATA_DIR, "level_walking_grf.mot")
 FILT_MOT = os.path.join(DATA_DIR, "level_walking_grf_filtered.mot")

@@ -53,7 +53,7 @@ s_i \quad (i=\text{rect\_fem\_r, vasti\_r, hamstrings\_r, tib\_ant\_r, gastroc\_
 从当前处理后的 sEMG 生成：
 
 ```text
-experiments/moco/outputs/emg_excitation_210_240_right.sto
+pipelines/moco/outputs/emg_excitation_210_240_right.sto
 ```
 
 只保留 5 列：
@@ -213,7 +213,7 @@ gastroc_r    0.862097
 新增：
 
 ```text
-experiments/moco/run_30s_right_parallel.py
+pipelines/moco/run_30s_right_parallel.py
 ```
 
 职责：
@@ -310,7 +310,7 @@ B 比较 `e` vs `s_i u`（EMG 空间）或 `u` vs `e/s_i`（control 空间）；
 ## 8. 交付物
 
 ```text
-experiments/moco/outputs/
+pipelines/moco/outputs/
   moco_inverse_solution_B30_right_s13.sto
   moco_inverse_summary_B30_right_s13.txt
   moco_inverse_s_used_B30_right_s13.csv   # 5 行

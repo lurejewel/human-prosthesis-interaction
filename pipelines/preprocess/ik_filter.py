@@ -74,7 +74,7 @@ from grf_filter import backup_if_exists                        # noqa: E402
 # Configuration
 # ---------------------------------------------------------------------------
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "data", "SQR_walking")
+DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "SQR_walking")
 
 IK_RAW_MOT = os.path.join(DATA_DIR, "level_walking_ik.mot")     # raw IK, do NOT feed to ID
 IK_FILT_MOT = os.path.join(DATA_DIR, "level_walking_ik_filtered.mot")

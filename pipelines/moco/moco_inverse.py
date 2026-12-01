@@ -96,7 +96,7 @@ try:
     GRF_XML = T.GRF_FIXED_XML if os.path.exists(T.GRF_FIXED_XML) else T.GRF_FILT_XML
 except ImportError:
     REPO_ROOT = os.path.abspath(os.path.join(SCRIPT_DIR, "..", ".."))
-    DATA_DIR = os.path.join(REPO_ROOT, "experiments", "data", "SQR_walking")
+    DATA_DIR = os.path.join(REPO_ROOT, "experiments", "SQR_walking")
     OUT_DIR = os.path.join(DATA_DIR, "moco_outputs")
     MODEL_FILE = os.path.join(DATA_DIR, "SQR_simbody.osim")
     # The 15 Hz filtered kinematics (ik_filter.py), NOT level_walking_ik.mot:

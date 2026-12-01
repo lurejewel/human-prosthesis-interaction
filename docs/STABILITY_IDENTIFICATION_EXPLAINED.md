@@ -210,7 +210,7 @@ lambda 就跳到隔壁一档，support（哪些格子非零）整块变化。这
 | `.../moco_lasso_dataset.mat` 里的 `ds.sampleWeight` | 每帧权重（10 帧接缝为 0） |
 | `ds.meta` | 记录上游来源，见 §3.4 |
 
-> 数据本身来自：`experiments/moco/outputs/moco_inverse_solution_B30_right_final.sto`
+> 数据本身来自：`pipelines/moco/outputs/moco_inverse_solution_B30_right_final.sto`
 > （MocoInverse 解，含 excitation）+ `ik_radians.mot`（IK）+ `grf_window_209p5_240.mot/.xml`
 > （GRF）+ `model/human0918.osim`，经 `moco_inverse_to_lasso_dataset.m` 转成 LASSO 数据集。
 

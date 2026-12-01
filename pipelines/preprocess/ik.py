@@ -17,7 +17,7 @@ so the tool configuration lives in exactly one place:
     run_ik_id.py    -> level_walking_ik.mot
 Only the time window may differ (run_ik_id.py --start/--end).
 
-Inputs (all in experiments/data/SQR_walking/):
+Inputs (all in experiments/SQR_walking/):
     SQR_simbody.osim    model
     level_walking.trc   measured marker trajectories
     Setup_IK.xml        marker weights, coordinate limits, solver settings
@@ -52,7 +52,7 @@ from grf_filter import backup_if_exists, read_table               # noqa: E402
 # Configuration
 # ---------------------------------------------------------------------------
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "data", "SQR_walking")
+DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "SQR_walking")
 
 MODEL = os.path.join(DATA_DIR, "SQR_simbody.osim")
 MARKERS = os.path.join(DATA_DIR, "level_walking.trc")

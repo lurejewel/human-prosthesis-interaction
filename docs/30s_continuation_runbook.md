@@ -4,8 +4,8 @@
 
 ```text
 run_B30_continue.py
-experiments/moco/moco_inverse.py
-experiments/moco/outputs/
+pipelines/moco/moco_inverse.py
+pipelines/moco/outputs/
 ```
 
 > **已弃用**：旧脚本 `run_B30_outer.py` 已重命名为
@@ -54,9 +54,9 @@ experiments/moco/outputs/
 
 ```text
 run_B30_continue.py
-experiments/moco/moco_inverse.py
-experiments/moco/moco_bootstrap.py
-experiments/moco/read_moco_results.m          # 可选，画图用
+pipelines/moco/moco_inverse.py
+pipelines/moco/moco_bootstrap.py
+pipelines/moco/read_moco_results.m          # 可选，画图用
 ```
 
 ### 1.2 数据
@@ -64,7 +64,7 @@ experiments/moco/read_moco_results.m          # 可选，画图用
 整个目录：
 
 ```text
-experiments/data/SQR_walking/
+experiments/SQR_walking/
 ```
 
 至少包含：
@@ -79,8 +79,8 @@ level_walking_grf_fixed.xml  或  level_walking_grf_filtered.xml
 ### 1.3 续跑起点
 
 ```text
-experiments/moco/outputs/emg_excitation_210_240_right.sto
-experiments/moco/outputs/moco_inverse_solution_B30_right_final.sto
+pipelines/moco/outputs/emg_excitation_210_240_right.sto
+pipelines/moco/outputs/moco_inverse_solution_B30_right_final.sto
 ```
 
 建议同时带上参考文件：
@@ -167,7 +167,7 @@ python .\run_B30_continue.py `
 成功后应生成：
 
 ```text
-experiments/moco/outputs/B30_cont_checkpoint.json
+pipelines/moco/outputs/B30_cont_checkpoint.json
 outputs/B30_cont_progress.csv
 outputs/B30_cont_u001_c0..c3.sto
 outputs/B30_cont_u001_merged.sto
@@ -391,7 +391,7 @@ stable_count, bound, saturation, timestamp
 ```text
 outputs/B30_cont_final.sto
 outputs/B30_cont_final_s_used.csv
-experiments/moco/outputs/B30_cont_checkpoint.json
+pipelines/moco/outputs/B30_cont_checkpoint.json
 outputs/B30_cont_progress.csv
 ```
 
@@ -406,7 +406,7 @@ outputs/B30_cont_progress.csv
 |---|---|---|
 | `ModuleNotFoundError: opensim` | 当前 Python 是否是 `opensim_scripting` | 在 PyCharm 选对 interpreter；PowerShell 用完整路径 |
 | `MocoCasADiSolver.isAvailable()` 为 False | CasADi/IPOPT 插件路径 | 让 `moco_bootstrap.ensure_casadi_plugins()` 执行；检查 `Library\bin\casadi_nlpsol_ipopt.dll` |
-| `FileNotFoundError` 模型/IK/GRF | `experiments/data/SQR_walking/` 是否完整 | 补齐数据；确认 XML 名字是 `fixed` 还是 `filtered` |
+| `FileNotFoundError` 模型/IK/GRF | `experiments/SQR_walking/` 是否完整 | 补齐数据；确认 XML 名字是 `fixed` 还是 `filtered` |
 | `FileNotFoundError` reference | `emg_excitation_210_240_right.sto` 是否在 outputs | 从原机器复制；确认 5 列、时间覆盖 209.5–240 |
 | `Bad allocation` / 内存不足 | `--workers` 是否太大 | 改 2 或 1；关闭其他程序；不要提高 mesh |
 | 某个 chunk `rc=1` | `continuous_logs/<tag>.log` 最后 100 行 | 先单独重跑该 chunk；检查该段 GRF/IK/时间范围 |

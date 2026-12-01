@@ -38,8 +38,8 @@ if nargin < 2 || isempty(baselineFile)
     baselineFile = fullfile(repoRoot, 'results', 'baseline_fit_pre_refactor.mat');
 end
 
-stoFile = fullfile(repoRoot, 'experiments', 'data', 'SQR_walking', 'lasso', 'legacy_2026-11-10', 'moco_lasso_dataset.sto');
-matFile = fullfile(repoRoot, 'experiments', 'data', 'SQR_walking', 'lasso', 'legacy_2026-11-10', 'moco_lasso_dataset.mat');
+stoFile = fullfile(repoRoot, 'experiments', 'SQR_walking', 'lasso', 'legacy_2026-11-10', 'moco_lasso_dataset.sto');
+matFile = fullfile(repoRoot, 'experiments', 'SQR_walking', 'lasso', 'legacy_2026-11-10', 'moco_lasso_dataset.mat');
 if ~isfile(stoFile)
     error('check_lasso_refactor_equivalence:NoData', ...
         'Dataset not found: %s (run moco_inverse_to_lasso_dataset first).', stoFile);

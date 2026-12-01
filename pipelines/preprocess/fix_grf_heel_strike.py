@@ -41,7 +41,7 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from grf_filter import read_table, write_table, write_loads_xml  # noqa: E402
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "data", "SQR_walking")
+DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "SQR_walking")
 
 DEFAULT_IN_MOT = os.path.join(DATA_DIR, "level_walking_grf_filtered.mot")
 DEFAULT_IN_XML = os.path.join(DATA_DIR, "level_walking_grf_filtered.xml")

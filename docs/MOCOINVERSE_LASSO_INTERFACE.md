@@ -6,7 +6,7 @@
 Vicon / GRF / sEMG
         │
         ▼
-MocoInverse（experiments/moco/moco_inverse.py）
+MocoInverse（pipelines/moco/moco_inverse.py）
         │  肌肉 activation / excitation
         │  ik_radians.mot（运动学）
         │  grf_window_*.mot（GRF）

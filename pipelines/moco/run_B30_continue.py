@@ -236,7 +236,7 @@ def main():
 
     root = os.path.dirname(os.path.abspath(__file__))
     repo_root = os.path.abspath(os.path.join(root, "..", ".."))
-    outdir = args.outdir or os.path.join(repo_root, "experiments", "data", "SQR_walking", "moco_outputs")
+    outdir = args.outdir or os.path.join(repo_root, "experiments", "SQR_walking", "moco_outputs")
     logdir = os.path.join(outdir, "continuous_logs")
     os.makedirs(logdir, exist_ok=True)
     py = sys.executable

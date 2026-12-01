@@ -64,7 +64,7 @@ if ~isfile(modelFile)
     % machine (OneDrive-synced repo).  Resolve by file name under this
     % repo's model/ directory.
     here = fileparts(mfilename('fullpath'));
-    repoRoot = fileparts(here);
+    repoRoot = fileparts(fileparts(here));
     [~, nm, ext] = fileparts(modelFile);
     alt = fullfile(repoRoot, 'model', [nm ext]);
     if isfile(alt)

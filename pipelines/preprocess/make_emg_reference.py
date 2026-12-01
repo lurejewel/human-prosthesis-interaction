@@ -29,7 +29,7 @@ import os
 import numpy as np
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
-DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "data", "SQR_walking")
+DATA_DIR = os.path.join(SCRIPT_DIR, "..", "..", "experiments", "SQR_walking")
 SEMG_CSV = os.path.join(SCRIPT_DIR, "..", "moco", "outputs", "semg",
                         "level_walking_semg_processed.csv")
 

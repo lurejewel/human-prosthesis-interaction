@@ -16,7 +16,7 @@ import sys
 
 SCRIPT_DIR = os.path.dirname(os.path.abspath(__file__))
 MOCO_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "moco"))
-DATA_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", "experiments", "data"))
+DATA_DIR = os.path.abspath(os.path.join(SCRIPT_DIR, "..", "..", "experiments"))
 
 FROM_SCRIPTS = ["grf_filter.py", "fix_grf_heel_strike.py", "ik_filter.py",
                 "make_emg_reference.py", "detect_steady_state.py",

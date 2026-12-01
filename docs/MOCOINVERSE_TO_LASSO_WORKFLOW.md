@@ -40,7 +40,7 @@
 Vicon / GRF / sEMG
         │
         ▼
-MocoInverse（experiments/moco/moco_inverse.py）
+MocoInverse（pipelines/moco/moco_inverse.py）
         │  activation / excitation
         │  ik_radians.mot（运动学）
         │  grf_window_*.mot（GRF）
@@ -1240,10 +1240,10 @@ lasso.stability = struct('Pi', {...}, 'mask', {...}, 'modeMask', {...}, ...
 的 CONFIG 中修改）：
 
 ```text
-experiments/moco/outputs/moco_inverse_solution_*.sto
-experiments/moco/outputs/ik_radians.mot
-experiments/moco/outputs/grf_window_*.mot
-experiments/moco/outputs/grf_window_*.xml
+pipelines/moco/outputs/moco_inverse_solution_*.sto
+pipelines/moco/outputs/ik_radians.mot
+pipelines/moco/outputs/grf_window_*.mot
+pipelines/moco/outputs/grf_window_*.xml
 model/human0918.osim
 ```
 
@@ -1411,7 +1411,7 @@ activation 和 excitation；如果换成 activation-only 的初步解，接口�
 6. **纤维长度积分依赖 OpenSim MATLAB API**：接口的纯 MATLAB reader 只能读表，
    真正算 lCEN/fATN 需要 OpenSim 类可用。
 7. **不自动判断 Moco 解质量**：残差/储备作动器是否饱和、activation 是否饱和，
-   仍应先用 `experiments/moco/check_solution_quality.py` / `read_moco_results.m`
+   仍应先用 `pipelines/moco/check_solution_quality.py` / `read_moco_results.m`
    检查；接口只负责“把解转换成 LASSO 可用数据”，不负责判断物理解是否可信。
 
 ---
