@@ -114,7 +114,7 @@ case 'check'
         min(s.a_opt), max(s.a_opt));
 
     % prove it is NOT the UN.sto first frame
-    fid = fopen(fullfile(repoRoot, 'pipelines/lasso', 'UN.sto'), 'r');
+    fid = fopen(fullfile(repoRoot, 'tests', 'fixtures', 'UN.sto'), 'r');
     for k = 1:6, fgetl(fid); end
     hdr = fgetl(fid);
     unLine = str2double(strsplit(fgetl(fid), '\t'));

@@ -29,7 +29,7 @@ fprintf('loaded %s | bestFit=%.6g | lassoFile=%s\n', paraSourceFile, R.bestFit, 
 if isfield(R, 'initStatePath') && ~isempty(R.initStatePath)
     stoPath = R.initStatePath;
 else
-    stoPath = 'pipelines/lasso\UN.sto';
+    stoPath = 'tests/fixtures/UN.sto';
     warning('evaluate_opt_result_fitness:legacyInitState', ...
         'Result file has no initStatePath; falling back to UN.sto (legacy).');
 end

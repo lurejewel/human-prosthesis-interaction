@@ -16,7 +16,7 @@ import org.opensim.modeling.*
 [scriptDir, ~, ~] = fileparts(mfilename('fullpath'));
 projectRoot = fullfile(scriptDir, '..');
 
-stoPath     = fullfile(projectRoot, 'pipelines/lasso', 'UN.sto');
+stoPath     = fullfile(projectRoot, 'tests/fixtures', 'UN.sto');
 resultsDir  = fullfile(projectRoot, 'results');
 if ~exist(resultsDir, 'dir'), mkdir(resultsDir); end
 

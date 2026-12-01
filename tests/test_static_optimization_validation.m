@@ -29,7 +29,7 @@ projectRoot = fullfile(scriptDir, '..');
 cd(projectRoot);
 addpath(genpath('assets'), genpath('model'), genpath('functions'));
 
-stoPath = fullfile('pipelines/lasso', 'UN.sto');
+stoPath = fullfile('tests/fixtures', 'UN.sto');
 assert(isfile(stoPath), 'UN.sto not found: %s', stoPath);
 
 fprintf('========== Static Optimisation Validation ==========\n');

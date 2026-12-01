@@ -20,7 +20,7 @@ files = { ...
     'results\opt_result_2026-09-29_17-54-54.mat'};
 
 %% init pose from UN.sto
-stoPath = 'pipelines/lasso\UN.sto';
+stoPath = 'tests/fixtures/UN.sto';
 fid = fopen(stoPath, 'r');
 for k = 1:6, fgetl(fid); end
 headerLine = fgetl(fid);
