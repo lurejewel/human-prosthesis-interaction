@@ -106,8 +106,8 @@ if ~isfield(phaseOpts, 'bodyWeight')
         phaseOpts.bodyWeight = 78 * 9.81;
     end
 end
-% 必须与 forward_simulation.m 的 simCache.stanceTh 一致：0.02 * BW。
-phaseOpts.stanceThresholdBW = 0.02;
+% 必须与 forward_simulation.m 的 simCache.stanceTh 一致：0.15 * BW。
+phaseOpts.stanceThresholdBW = 0.15;
 
 excludeTimeWindows = [];
 if isfield(opts, 'excludeTimeWindows'), excludeTimeWindows = opts.excludeTimeWindows; end

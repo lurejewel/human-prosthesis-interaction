@@ -48,9 +48,9 @@ else
     % muscleExcitations = legacy_excitation(modelInfo, frameIndex);
 end
 
-% ---- clip to physiological range [0, 1] ----
+% ---- clip to physiological range [0.01, 1] ----
 muscleExcitations(muscleExcitations > 1) = 1;
-muscleExcitations(muscleExcitations < 0) = 0;
+muscleExcitations(muscleExcitations < 0.01) = 0.01;
 
 end
 

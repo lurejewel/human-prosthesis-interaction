@@ -35,7 +35,7 @@ RAW_MOT = os.path.join(DATA_DIR, "level_walking_grf.mot")
 FILT_MOT = os.path.join(DATA_DIR, "level_walking_grf_filtered.mot")
 
 FC = 15.0                 # Hz, must match run_ik_id.GRF_FILTER_FC
-THR = 10.0                # N, contact threshold (run_ik_id.FILT_THR)
+THR = 20.0                # N, contact threshold (run_ik_id.FILT_THR)
 TIME_RANGE = (180.0, 240.0)
 
 # per-belt offsets inside a 9-column block

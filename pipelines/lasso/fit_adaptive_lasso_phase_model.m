@@ -49,7 +49,8 @@ function [fit, lasso] = fit_adaptive_lasso_phase_model(stoFilePath, options)
 %   数值/实现注意
 %   -------------
 %   * c 是 censoring floor，必须与接口 cleanOpts.floor 一致；
-%   * delaySteps 在加载阶段把 target 前移、features 后移，相位索引同样平移；
+%   * delaySteps 在加载阶段把 target 前移、features 后移；相位分组按 feature
+%     帧取（与在线 cal_muscle_excitation 一致），不随 target 平移；
 %   * lambda path 的每个点都做 refit，计算量较大，这是旧流程的设定；
 %   * beta 在 |beta| <= nzTol 处被强制置零，保证 mask 与结构零严格一致。
 

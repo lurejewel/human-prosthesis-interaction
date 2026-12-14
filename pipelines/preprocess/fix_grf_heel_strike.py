@@ -137,7 +137,7 @@ def main(argv=None):
     ap.add_argument("--out-xml", default=DEFAULT_OUT_XML)
     ap.add_argument("--early-window", type=float, default=0.2,
                     help="seconds after heel strike to enforce the sign rule")
-    ap.add_argument("--hs-threshold", type=float, default=2.0,
+    ap.add_argument("--hs-threshold", type=float, default=20.0,
                     help="vertical GRF [N] used to detect initial contact")
     ap.add_argument("--min-gap", type=float, default=0.3,
                     help="minimum time between detected heel strikes [s]")

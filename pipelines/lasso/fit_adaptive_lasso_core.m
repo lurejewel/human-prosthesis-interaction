@@ -175,10 +175,11 @@ optsCommon.originalScale = sX;
 optsCommon.parameterBounds = opts.parameterBounds;
 optsCommon.fixedBeta = [];
 
-%% ===== STEP 2B: PHASE INDICES (ALREADY DELAY-ALIGNED) ===================
-% load_lasso_design_matrices already shifted the phase indices by delaySteps
-% and dropped out-of-range samples.  Here we only rebuild the boolean masks
-% and check that the two groups stay disjoint.
+%% ===== STEP 2B: PHASE INDICES (ALREADY ON THE FEATURE GRID) ==============
+% load_lasso_design_matrices already selected the phase indices on the feature
+% time grid (matching the online controller) and dropped out-of-range samples.
+% Here we only rebuild the boolean masks and check that the two groups stay
+% disjoint.
 stanceIdx = D.phaseIdxMap.stance(:);
 swingIdx  = D.phaseIdxMap.swing(:);
 if any(stanceIdx < 1 | stanceIdx > nSamples) || ...

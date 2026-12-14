@@ -22,8 +22,8 @@ function P = detect_stance_from_grf(grfFile, time, comX, opts)
 %   4 -> 0 : own GRF >= th
 %
 % 其中：
-%   * `th = stanceThresholdBW * bodyWeight`，默认 `0.02 * BW`，对应
-%     forward_simulation.m 中的 `simCache.stanceTh = 0.02`；
+%   * `th = stanceThresholdBW * bodyWeight`，默认 `0.15 * BW`，对应
+%     forward_simulation.m 中的 `simCache.stanceTh = 0.15`；
 %   * `calcnCOM + 1` 里的 1 是**米**，与 cal_gait_phase.m 源码一致；
 %   * GRF 是竖直分量（N），不是归一化值；
 %   * COM 由 compute_com_x_from_kinematics.m 用模型计算，不是从 GRF 猜的。
@@ -43,7 +43,7 @@ function P = detect_stance_from_grf(grfFile, time, comX, opts)
 %       .grfXmlFile        匹配的 ExternalLoads XML
 %       .bodyWeight        [N]，默认 78*9.81；未提供时发出 warning
 %                          （换受试者/模型时必须显式传入模型总质量*9.81）
-%       .stanceThresholdBW 默认 0.02（必须与 forward_simulation.m 一致）
+%       .stanceThresholdBW 默认 0.15（必须与 forward_simulation.m 一致）
 %       .rightColumn/.leftColumn 显式列名覆盖
 %
 % 输出 P
@@ -155,12 +155,12 @@ end
 % 局部函数 1：默认参数
 % ========================================================================
 % stanceThresholdBW 必须与 forward_simulation.m 的 simCache.stanceTh
-% 保持一致（当前 0.02）。不要再引入 enter/exit 两个阈值。
+% 保持一致（当前 0.15）。不要再引入 enter/exit 两个阈值。
 function opts = apply_defaults(opts)
 defaults = struct( ...
     'grfXmlFile', '', ...
     'bodyWeight', 78 * 9.81, ...
-    'stanceThresholdBW', 0.02, ...
+    'stanceThresholdBW', 0.15, ...
     'rightColumn', '', ...
     'leftColumn', '');
 usedDefaultBodyWeight = false;
@@ -173,7 +173,7 @@ for i = 1:numel(fn)
         opts.(fn{i}) = defaults.(fn{i});
     end
 end
-% bodyWeight only scales the 0.02-BW stance threshold, so silently applying
+% bodyWeight only scales the 0.15-BW stance threshold, so silently applying
 % the default would change the threshold semantics for any other model/
 % participant mass.  Warn loudly; the default value itself is kept unchanged.
 if usedDefaultBodyWeight
@@ -181,7 +181,7 @@ if usedDefaultBodyWeight
         ['opts.bodyWeight was not supplied; using the built-in default ' ...
          '%.1f N (78 kg * 9.81 m/s^2). The stance threshold is %.3g * ' ...
          'bodyWeight = %.1f N. If the model/participant mass differs from ' ...
-         '78 kg, pass opts.bodyWeight = totalMass * 9.81; the 0.02-BW ' ...
+         '78 kg, pass opts.bodyWeight = totalMass * 9.81; the 0.15-BW ' ...
          'threshold rule itself is unchanged.'], ...
         opts.bodyWeight, opts.stanceThresholdBW, ...
         opts.stanceThresholdBW * opts.bodyWeight);

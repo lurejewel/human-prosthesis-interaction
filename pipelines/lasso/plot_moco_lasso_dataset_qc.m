@@ -79,7 +79,7 @@ sgtitle(sprintf('Right-leg drives: target = %s', ds.qc.cleaning.targetSource), .
 save_fig(f1, fullfile(outDir, [outStem '_qc_drives.png']));
 
 % ---- figure 2: GRF and state labels -------------------------------------
-% 第一行：实际使用的左右竖直 GRF，检查 0.02*BW 阈值是否合理；
+% 第一行：实际使用的左右竖直 GRF，检查 0.15*BW 阈值是否合理；
 % 第二行：LASSO stance mask（state 0/1；左腿整体上移 1.2）；
 % 第三行：严格按 cal_gait_phase.m 计算的 0..4（左腿整体上移 5.2）。
 f2 = figure('Name', 'GRF and phase labels', 'Color', 'w', ...

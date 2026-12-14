@@ -139,6 +139,12 @@ end
 
 %% ========================================================================
 function draw_grid(tFit, Y, YP, YP70, muscles, len1, len70, xl, stanceMask)
+% 在线控制器把 excitation 饱和到 1，离线预测表达式只有 max(latent,c) 没有上界。
+% 这里统一裁剪后再画图并算指标，否则标题里的 RMSE/R^2 描述的是一条画不出来的曲线。
+YP = min(YP, 1);
+if ~isempty(YP70)
+    YP70 = min(YP70, 1);
+end
 nMus = numel(muscles);
 for m = 1:nMus
     subplot(3, 3, m);
@@ -149,11 +155,11 @@ for m = 1:nMus
         shade_phase(tFit, ~stanceMask, [0.87 0.94 1.00]);  % very pale blue
     end
     hY = plot(tFit, Y(:, m), 'k-', 'LineWidth', 1.2);
-    hP = plot(tFit, min(YP(:, m), 1), '-', 'Color', [0.85 0.33 0.10], 'LineWidth', 1.1);
+    hP = plot(tFit, YP(:, m), '-', 'Color', [0.85 0.33 0.10], 'LineWidth', 1.1);
     hP70 = gobjects(1, 1);
     r1 = rmse_simple(Y(:, m), YP(:, m));
     if ~isempty(YP70)
-        hP70 = plot(tFit, min(YP70(:, m), 1), '--', 'Color', [0.15 0.35 0.75], 'LineWidth', 1.0);
+        hP70 = plot(tFit, YP70(:, m), '--', 'Color', [0.15 0.35 0.75], 'LineWidth', 1.0);
         r2 = rmse_simple(Y(:, m), YP70(:, m));
         title(sprintf('%s   RMSE %.4f (%d) / %.4f (%d)', ...
             strrep(muscles{m}, '_', '\_'), r1, len1, r2, len70), 'FontSize', 8);

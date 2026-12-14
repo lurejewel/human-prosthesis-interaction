@@ -34,10 +34,10 @@ if nargin < 2 || isempty(motionData)
 end
 
 %% ---- reproducibility configuration ----
-optCfg.rngSeed         = 2026;
-optCfg.softPatience    = 30;
-optCfg.patience        = 100;
-optCfg.maxRestarts     = 3;
+optCfg.rngSeed         = 2027;
+optCfg.softPatience    = 30; % 40;
+optCfg.patience        = 100; % 150;
+optCfg.maxRestarts     = 4; % 3;
 optCfg.sigmaBoostFactor = 2.0;
 optCfg.minImprovement  = 1e-12;
 rng(optCfg.rngSeed, 'threefry');

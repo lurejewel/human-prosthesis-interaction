@@ -85,7 +85,7 @@ FILTER_ORDER = 4        # Butterworth order, zero-phase (filtfilt)
 TIME_RANGE = (170.0, 240.0)     # analysis window, for reporting only
 
 # contact detection / debounce / taper
-FILT_THR = 10.0             # N, vertical-force contact threshold
+FILT_THR = 20.0             # N, vertical-force contact threshold
 FILT_MIN_STANCE_S = 0.10    # drop stance segments shorter than this
 FILT_MIN_GAP_S = 0.04       # fill swing gaps shorter than this
 FILT_TAPER_MS = 25.0        # per-end cosine ramp (50 ms total)

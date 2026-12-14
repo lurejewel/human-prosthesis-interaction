@@ -795,6 +795,12 @@ feature: X(t_{k-1})    -> 去掉最后一个样本
 
 默认 `delaySteps = 1`，100 Hz 下就是 10 ms 反射延迟。
 
+相位分组按 **feature 帧**取，不随 target 平移：设计行 `j` 的特征来自原始帧 `j`，
+`phaseIdxMap` 就用原始帧 `j` 的 `leg1_r.state` 判 stance/swing。这与在线
+`cal_muscle_excitation` 一致——它读的 `dy.phase.r(frameIndex)` 和 lCEN/fATN/
+labelHistory 出自同一个物理状态。若按 target 帧（`j+delaySteps`）分组，相位切换
+帧会被贴上下一帧的相位标签，系数就在与运行时不同的标注下拟合出来。
+
 ### 6.2 设计矩阵
 
 ```text

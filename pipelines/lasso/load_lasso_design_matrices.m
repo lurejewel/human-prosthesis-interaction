@@ -25,7 +25,8 @@ function D = load_lasso_design_matrices(stoFilePath, options)
 %   .muX, .sX     1 x p   standardisation constants (kept for back-transform)
 %   .Y            n x nMus excitation targets (right leg, canonical order)
 %   .w            n x 1   sample weights already trimmed by delaySteps
-%   .phaseIdxMap  .stance / .swing  row indices (column vectors)
+%   .phaseIdxMap  .stance / .swing  row indices (column vectors), grouped by
+%                 the FEATURE frame of each row (as the online controller does)
 %   .phaseMask    .stance / .swing  logical n x 1 masks
 %   .muscleNames  1 x nMus cellstr
 %   .featureNames p x 1 cellstr (row order of X)
@@ -153,19 +154,22 @@ if nMus ~= numTargets
         nMus, numTargets);
 end
 
-%% ===== STEP 2B: MAP PHASE INDICES TO THE DELAYED TIME GRID ===============
-% preprocessExcitationAndFeatures shifts the target forward by delaySteps and
-% the features backward, so the raw phase indices must be shifted by the same
-% amount to align with rows of X/Y/w.  Samples that fall off the front are
-% dropped.
+%% ===== STEP 2B: PHASE GROUPS ON THE FEATURE TIME GRID ====================
+% X row j holds the features of raw frame j; Y row j is the excitation of raw
+% frame j+delaySteps.  The group must be taken from the FEATURE frame, because
+% that is what the online controller does: cal_muscle_excitation reads
+% dy.phase.r(frameIndex), which cal_gait_phase computed from the very same
+% state that produced lCEN/fATN/labelHistory.  Grouping by the target frame
+% instead would label transition frames with the next frame's phase, so the
+% coefficients would be fitted under a different labelling than the one used
+% at run time.  Raw indices are therefore used unshifted, only clipped to the
+% design-row range (the last delaySteps raw frames are targets only).
 nSamples = size(X_std, 1);
 rawStanceIdx = phase.stanceIdx(:);
 rawSwingIdx = phase.swingIdx(:);
 
-stanceIdx = rawStanceIdx(rawStanceIdx > delaySteps) - delaySteps;
-swingIdx = rawSwingIdx(rawSwingIdx > delaySteps) - delaySteps;
-stanceIdx = stanceIdx(stanceIdx >= 1 & stanceIdx <= nSamples);
-swingIdx = swingIdx(swingIdx >= 1 & swingIdx <= nSamples);
+stanceIdx = rawStanceIdx(rawStanceIdx >= 1 & rawStanceIdx <= nSamples);
+swingIdx = rawSwingIdx(rawSwingIdx >= 1 & rawSwingIdx <= nSamples);
 
 stanceMask = false(nSamples, 1);
 stanceMask(stanceIdx) = true;
