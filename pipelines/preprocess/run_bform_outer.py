@@ -28,12 +28,17 @@ from concurrent.futures import ThreadPoolExecutor
 import numpy as np
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+# the master copy lives next to pipelines/moco, not inside a trial folder
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                                "..", "moco"))
 import moco_bootstrap
 moco_bootstrap.ensure_casadi_plugins()
 import opensim as osim
 
-MUSCLES = ["rect_fem_r", "vasti_r", "hamstrings_r", "tib_ant_r", "gastroc_r",
-           "rect_fem_l", "vasti_l", "hamstrings_l", "tib_ant_l", "gastroc_l"]
+MUSCLES_BOTH = ["rect_fem_r", "vasti_r", "hamstrings_r", "tib_ant_r", "gastroc_r",
+                "rect_fem_l", "vasti_l", "hamstrings_l", "tib_ant_l", "gastroc_l"]
+MUSCLES_RIGHT = MUSCLES_BOTH[:5]
+MUSCLES = MUSCLES_BOTH          # replaced in main() from --emg-leg
 S_MIN, S_MAX = 0.5, 2.0
 
 
@@ -83,7 +88,7 @@ def s_hat_from_files(files, ref_t, ref_cols, s_old):
 
 def merge_trajectories(paths, out_path):
     trajs = [osim.MocoTrajectory(path) for path in paths]
-    times, states, controls = [], {}, {}
+    times, states, controls, derivs = [], {}, {}, {}
     for j, T in enumerate(trajs):
         ts = np.array(T.getTimeMat()).reshape(-1)
         times.append(ts if j == 0 else ts[1:])
@@ -93,6 +98,9 @@ def merge_trajectories(paths, out_path):
         for name in T.getControlNames():
             vals = trajectory_values(T, name)
             controls.setdefault(name, []).append(vals if j == 0 else vals[1:])
+        for name in T.getDerivativeNames():
+            vals = np.array(T.getDerivativeMat(name)).reshape(-1)
+            derivs.setdefault(name, []).append(vals if j == 0 else vals[1:])
     t = np.concatenate(times)
     merged = trajs[0]
     merged.setNumTimes(len(t))
@@ -101,6 +109,8 @@ def merge_trajectories(paths, out_path):
         merged.setState(name, np.concatenate(states[name]).tolist())
     for name in merged.getControlNames():
         merged.setControl(name, np.concatenate(controls[name]).tolist())
+    for name in merged.getDerivativeNames():
+        merged.setDerivative(name, np.concatenate(derivs[name]).tolist())
     merged.write(out_path)
     return merged
 
@@ -171,23 +181,60 @@ def main(argv=None):
                     help="bform_outputs/checkpoint.json from a previous run")
     ap.add_argument("--tag-prefix", default="BFORM")
     ap.add_argument("--dry-run", action="store_true")
+    ap.add_argument("--no-initial-guess", action="store_true",
+                    help="keep the previous trajectory for the stability "
+                         "comparison but do not pass it to the solver")
+    ap.add_argument("--reuse-chunks", action="store_true",
+                    help="skip chunks whose solution and summary already "
+                         "exist and report solved=True (resume after a "
+                         "timeout without re-solving)")
+    ap.add_argument("--emg-leg", choices=["both", "right"], default="both")
+    ap.add_argument("--window", nargs=2, type=float, default=None,
+                    metavar=("T0", "T1"),
+                    help="override the analysis window in steady_state_summary.json")
+    ap.add_argument("--ref", default=None, help="sEMG reference .sto")
+    ap.add_argument("--model-file", default=None)
+    ap.add_argument("--ik-file", default=None)
+    ap.add_argument("--grf-xml", default=None)
+    ap.add_argument("--moco-script", default=None,
+                    help="path to moco_inverse.py (default: the trial copy)")
+    ap.add_argument("--out-dir", default=None,
+                    help="output directory (default: <trial>/bform_outputs)")
+    ap.add_argument("--keep-tendon-compliance", action="store_true")
+    ap.add_argument("--keep-passive-forces", action="store_true")
+    ap.add_argument("--implicit-tendon", action="store_true")
+    ap.add_argument("--saturation-penalty-all", action="store_true")
+    ap.add_argument("--saturation-penalty-exponent", type=float, default=8.0)
+    ap.add_argument("--saturation-penalty-weight", type=float, default=10.0)
     args = ap.parse_args(argv)
+
+    global MUSCLES
+    MUSCLES = MUSCLES_RIGHT if args.emg_leg == "right" else MUSCLES_BOTH
 
     folder = os.path.abspath(args.data_dir)
     os.chdir(folder)
-    summary = json.load(open(os.path.join(folder, "steady_state_summary.json")))
-    a0, a1 = summary["analysis_window"]
+    if args.window:
+        a0, a1 = args.window
+    else:
+        summary = json.load(open(os.path.join(folder, "steady_state_summary.json")))
+        a0, a1 = summary["analysis_window"]
     edges = np.linspace(a0, a1, args.chunks + 1)
     chunks = [(float(edges[i]), float(edges[i + 1])) for i in range(args.chunks)]
     workers = min(args.workers, args.chunks)
-    ref_path = one(folder, "*_emg_reference.sto")
-    model_path = one(folder, "*_simbody.osim")
-    ik_path = one(folder, "*_ik_filtered.mot")
-    grf_path = one(folder, "*_grf_filtered.xml")
-    moco_path = os.path.join(folder, "moco_inverse.py")
+    ref_path = (os.path.abspath(args.ref) if args.ref
+                else one(folder, "*_emg_reference.sto"))
+    model_path = (os.path.abspath(args.model_file) if args.model_file
+                  else one(folder, "*_simbody.osim"))
+    ik_path = (os.path.abspath(args.ik_file) if args.ik_file
+               else one(folder, "*_ik_filtered.mot"))
+    grf_path = (os.path.abspath(args.grf_xml) if args.grf_xml
+                else one(folder, "*_grf_filtered.xml"))
+    moco_path = (os.path.abspath(args.moco_script) if args.moco_script
+                 else os.path.join(folder, "moco_inverse.py"))
     if not os.path.isfile(moco_path):
         raise SystemExit(f"missing {moco_path}")
-    outdir = os.path.join(folder, "bform_outputs")
+    outdir = (os.path.abspath(args.out_dir) if args.out_dir
+              else os.path.join(folder, "bform_outputs"))
     ckpt_path = os.path.join(outdir, "checkpoint.json")
     progress_path = os.path.join(outdir, "progress.csv")
 
@@ -210,7 +257,7 @@ def main(argv=None):
 
     print(f"trial      : {os.path.basename(folder)}", flush=True)
     print(f"window     : {a0:.3f}-{a1:.3f} s; chunks={chunks}", flush=True)
-    print(f"B-form     : 10 muscles, weight={args.emg_weight}, mesh={args.mesh}", flush=True)
+    print(f"B-form     : {len(MUSCLES)} muscles, weight={args.emg_weight}, mesh={args.mesh}", flush=True)
     print(f"start      : update={update_id}, s={np.round(s_solve, 6).tolist()}", flush=True)
     print(f"guess      : {guess or 'none (bootstrap)'}", flush=True)
     print(f"parallel   : {workers} workers; domain={args.s_domain}", flush=True)
@@ -230,14 +277,26 @@ def main(argv=None):
                 "--mesh", str(args.mesh),
                 "--sagittal-cost", "--nonsagittal-weight", "1e-3",
                 "--emg-tracking", ref_path,
-                "--emg-weight", str(args.emg_weight), "--emg-leg", "both",
+                "--emg-weight", str(args.emg_weight), "--emg-leg", args.emg_leg,
                 "--emg-native-b-fixed",
                 "--emg-s-values", ",".join(f"{v:.8f}" for v in current_s),
                 "--emg-sparsity-random", "--tol", str(args.tol),
                 "--max-iter", str(args.max_iter),
                 "--seg-dir", seg_dir, "--tag", tag,
             ]
-            if current_guess:
+            if args.keep_tendon_compliance:
+                cmd += ["--keep-tendon-compliance"]
+            if args.keep_passive_forces:
+                cmd += ["--keep-passive-forces"]
+            if args.implicit_tendon:
+                cmd += ["--implicit-tendon"]
+            if args.saturation_penalty_all:
+                cmd += ["--saturation-penalty-all",
+                        "--saturation-penalty-exponent",
+                        str(args.saturation_penalty_exponent),
+                        "--saturation-penalty-weight",
+                        str(args.saturation_penalty_weight)]
+            if current_guess and not args.no_initial_guess:
                 cmd += ["--emg-initial-guess", current_guess]
             commands.append((tag, chunk_out, cmd))
         return commands
@@ -268,6 +327,13 @@ def main(argv=None):
 
         def run_one(item):
             tag, chunk_out, cmd = item
+            sol_path = os.path.join(chunk_out, f"moco_inverse_solution_{tag}.sto")
+            sum_path = os.path.join(chunk_out, f"moco_inverse_summary_{tag}.txt")
+            if (args.reuse_chunks and os.path.isfile(sol_path)
+                    and os.path.isfile(sum_path)
+                    and "solved=True" in open(sum_path, encoding="utf-8").read()):
+                print(f"  reusing finished chunk {tag}", flush=True)
+                return tag, 0, os.path.join(outdir, "logs", tag + ".log")
             os.makedirs(chunk_out, exist_ok=True)
             log_path = os.path.join(outdir, "logs", tag + ".log")
             with open(log_path, "w", encoding="utf-8") as fh:

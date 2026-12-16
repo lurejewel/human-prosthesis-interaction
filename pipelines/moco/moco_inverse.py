@@ -194,7 +194,10 @@ EMG_MUSCLES_R = EMG_MUSCLES[:5]
 def build_model_processor(grf_xml, use_dgf_muscles=True,
                           add_residuals=True, add_reserves=True,
                           residual_rot=RESIDUAL_ROTATIONAL_FORCE,
-                          residual_trans=RESIDUAL_TRANSLATIONAL_FORCE):
+                          residual_trans=RESIDUAL_TRANSLATIONAL_FORCE,
+                          ignore_tendon_compliance=True,
+                          ignore_passive_forces=True,
+                          implicit_tendon=False):
     """Return a configured ``osim.ModelProcessor`` for the SQR walking model.
 
     The operator order matters: external loads and muscle conversion happen
@@ -211,10 +214,14 @@ def build_model_processor(grf_xml, use_dgf_muscles=True,
     if use_dgf_muscles:
         # Rigid tendons + no passive fiber forces = the standard, well
         # conditioned Moco muscle model.
-        mp.append(osim.ModOpIgnoreTendonCompliance())
+        if ignore_tendon_compliance:
+            mp.append(osim.ModOpIgnoreTendonCompliance())
         mp.append(osim.ModOpReplaceMusclesWithDeGrooteFregly2016())
-        mp.append(osim.ModOpIgnorePassiveFiberForcesDGF())
+        if ignore_passive_forces:
+            mp.append(osim.ModOpIgnorePassiveFiberForcesDGF())
         mp.append(osim.ModOpScaleActiveFiberForceCurveWidthDGF(1.5))
+        if implicit_tendon:
+            mp.append(osim.ModOpUseImplicitTendonComplianceDynamicsDGF())
 
     # Residuals: CoordinateActuators on coordinates of joints whose *parent*
     # body is Ground, i.e. the 6 pelvis DOF.  ModOpAddResiduals is only exposed
@@ -455,14 +462,20 @@ def traj_times(sol):
 
 
 def export_trajectory(sol):
-    """-> (times, state_labels, states, control_labels, controls) as arrays."""
+    """-> (times, state_labels, states, control_labels, controls,
+    derivative_labels, derivatives) as arrays."""
     st = sol.exportToStatesTable()
     ct = sol.exportToControlsTable()
+    dt = sol.exportToDerivativesTable()
     st_labels = list(st.getColumnLabels())
     ct_labels = list(ct.getColumnLabels())
+    dt_labels = list(dt.getColumnLabels())
     states = np.column_stack([st.getDependentColumn(l).to_numpy() for l in st_labels])
     ctrls = np.column_stack([ct.getDependentColumn(l).to_numpy() for l in ct_labels])
-    return traj_times(sol), st_labels, states, ct_labels, ctrls
+    times = traj_times(sol)
+    derivs = (np.column_stack([dt.getDependentColumn(l).to_numpy() for l in dt_labels])
+              if dt_labels else np.zeros((len(times), 0)))
+    return times, st_labels, states, ct_labels, ctrls, dt_labels, derivs
 
 
 def _interp(grid, ts, data):
@@ -481,16 +494,19 @@ def owners_for(grid, plan):
 
 def stitch(data, plan, grid):
     """Concatenate retained slices; measure the mismatch left at each seam."""
-    _, st_labels, _, ct_labels, _ = data[0]
+    _, st_labels, _, ct_labels, _, dt_labels, _ = data[0]
     states = np.full((len(grid), len(st_labels)), np.nan)
     ctrls = np.full((len(grid), len(ct_labels)), np.nan)
+    derivs = np.full((len(grid), len(dt_labels)), np.nan)
     owner = owners_for(grid, plan)
-    for k, (ts, _, S, _, C) in enumerate(data):
+    for k, (ts, _, S, _, C, _, D) in enumerate(data):
         m = owner == k
         if not m.any():
             continue
         states[m] = _interp(grid[m], ts, S)
         ctrls[m] = _interp(grid[m], ts, C)
+        if D.shape[1]:
+            derivs[m] = _interp(grid[m], ts, D)
 
     act_idx = [i for i, l in enumerate(st_labels) if l.endswith("/activation")]
     exc_idx = [i for i, l in enumerate(ct_labels)
@@ -518,8 +534,8 @@ def stitch(data, plan, grid):
         if m.sum() < 2:
             continue
         g = grid[m]
-        tsA, _, SA, _, CA = data[k - 1]
-        tsB, _, SB, _, CB = data[k]
+        tsA, _, SA, _, CA, _, _ = data[k - 1]
+        tsB, _, SB, _, CB, _, _ = data[k]
         dS = _interp(g, tsB, SB) - _interp(g, tsA, SA)
         dC = _interp(g, tsB, CB) - _interp(g, tsA, CA)
         i_cut = int(np.argmin(np.abs(grid - cut)))
@@ -533,7 +549,8 @@ def stitch(data, plan, grid):
             exc_max=float(np.max(np.abs(dC[:, exc_idx]))),
             jump_max=float(np.max(jump)),
         ))
-    return st_labels, states, ct_labels, ctrls, seams, act_idx, exc_idx
+    return (st_labels, states, ct_labels, ctrls, dt_labels, derivs,
+            seams, act_idx, exc_idx)
 
 
 def _header_keyvals(template):
@@ -546,7 +563,7 @@ def _header_keyvals(template):
 
 
 def write_stitched_sto(path, template, grid, labels, columns, header_override=None,
-                       n_states=None, n_controls=None):
+                       n_states=None, n_controls=None, n_derivatives=0):
     """Write a stitched .sto, reusing a real Moco-written header template.
 
     Reusing the header of a Moco-written segment file keeps the file readable
@@ -566,6 +583,8 @@ def write_stitched_sto(path, template, grid, labels, columns, header_override=No
         override["num_states"] = n_states
     if n_controls is not None:
         override["num_controls"] = n_controls
+    # the activation-only / excitation-only exports carry no derivative columns
+    override["num_derivatives"] = n_derivatives
 
     tmpl_vals = _header_keyvals(template)
     extra = sum(int(override.get(k, tmpl_vals.get(k, 0)))
@@ -708,6 +727,21 @@ def parse_args(argv=None):
                    help="tiny 0.3 s window, to verify the stack")
     p.add_argument("--no-dgf", action="store_true",
                    help="keep the original Millard2012 muscles")
+    p.add_argument("--keep-tendon-compliance", action="store_true",
+                   help="do NOT apply ModOpIgnoreTendonCompliance; the fiber "
+                        "length becomes a state and the problem is stiffer")
+    p.add_argument("--keep-passive-forces", action="store_true",
+                   help="do NOT apply ModOpIgnorePassiveFiberForcesDGF")
+    p.add_argument("--implicit-tendon", action="store_true",
+                   help="with --keep-tendon-compliance, use implicit tendon "
+                        "compliance dynamics (avoids the stiff tendon ODE)")
+    p.add_argument("--saturation-penalty-muscles", nargs="*", default=None,
+                   help="muscles that get an extra high-exponent control cost "
+                        "to discourage saturating their excitation")
+    p.add_argument("--saturation-penalty-all", action="store_true",
+                   help="apply the saturation penalty to every muscle")
+    p.add_argument("--saturation-penalty-exponent", type=float, default=8.0)
+    p.add_argument("--saturation-penalty-weight", type=float, default=10.0)
     p.add_argument("--keep-contacts", action="store_true",
                    help="do NOT disable the HuntCrossleyForce foot contacts")
     p.add_argument("--sagittal-cost", action="store_true",
@@ -836,6 +870,32 @@ def add_emg_tracking_goal(problem, model, args):
               "no MocoScaleFactor")
         return goal
 
+def add_saturation_penalty_goal(problem, args, model):
+    """Second MocoControlGoal with a high exponent on selected muscles only.
+
+    The cost is sum(w * u^p) over the listed muscles; with p = 8 it is 1 at
+    u = 1, 0.17 at u = 0.8 and 0.004 at u = 0.5, so it discourages saturating
+    the control without touching the low-activation regime.
+    """
+    if args.saturation_penalty_all:
+        names = [model.getMuscles().get(i).getName()
+                 for i in range(model.getMuscles().getSize())]
+    else:
+        names = args.saturation_penalty_muscles
+    goal = osim.MocoControlGoal("saturation_penalty", 1.0)
+    goal.setExponent(int(args.saturation_penalty_exponent))
+    goal.setWeightForControlPattern(".*", 0.0)
+    for m in names:
+        goal.setWeightForControl(f"/forceset/{m}",
+                                 args.saturation_penalty_weight)
+    problem.addGoal(goal)
+    print(f"    saturation penalty: exponent "
+          f"{int(args.saturation_penalty_exponent)}, weight "
+          f"{args.saturation_penalty_weight:g} on {len(names)} muscle(s); "
+          f"0 elsewhere")
+    return goal
+
+
 def add_residuals_and_reserves_45(model, residual_rot, residual_trans):
     """OpenSim 4.5 has no ModOpAddResiduals; add the 4.6-equivalent actuators."""
     for coord, force in [
@@ -909,7 +969,8 @@ def solve_segment(args, mp, ik_file, seg, n_total):
           f"keep [{seg['retain'][0]:.3f}, {seg['retain'][1]:.3f}] s")
     t_start = time.time()
     try:
-        if args.sagittal_cost or args.emg_tracking:
+        if args.sagittal_cost or args.emg_tracking or args.saturation_penalty_muscles \
+                or args.saturation_penalty_all:
             # MocoInverse builds its own MocoStudy and an "excitation_effort"
             # MocoControlGoal.  initialize() hands that study back, so we can
             # change goal weights and add an EMG tracking goal before solving.
@@ -935,6 +996,10 @@ def solve_segment(args, mp, ik_file, seg, n_total):
                 print(f"    sagittal reserves: weight {ssw:g}")
             if args.emg_tracking:
                 add_emg_tracking_goal(problem, model, args)
+            if args.saturation_penalty_muscles or args.saturation_penalty_all:
+                add_saturation_penalty_goal(problem, args, model)
+            if args.emg_tracking or args.saturation_penalty_muscles \
+                    or args.saturation_penalty_all:
                 solver = osim.MocoCasADiSolver.safeDownCast(study.updSolver())
                 solver.resetProblem(problem)
                 print(f"    solver sparsity="
@@ -1036,6 +1101,8 @@ def main(argv=None):
     print(f"grf        : {grf_xml}")
     print(f"window     : {args.start} - {args.end} s")
     print(f"muscles    : {'Millard2012 (unchanged)' if args.no_dgf else 'DeGrooteFregly2016'}")
+    print(f"tendon     : {'compliant (fiber length is a state)' if args.keep_tendon_compliance else 'rigid'}")
+    print(f"passive    : {'kept' if args.keep_passive_forces else 'ignored'}")
     print(f"contacts   : {'KEPT (double-counts GRF!)' if args.keep_contacts else 'disabled'}")
     print(f"data span  : {data_start:.1f} - {data_end:.1f} s")
     print(f"segments   : {len(plan)} x {args.segment:g} s kept, "
@@ -1070,7 +1137,10 @@ def main(argv=None):
     # ---- model and kinematics (inspection copy; each segment gets its own) --
     mp = build_model_processor(grf_xml, use_dgf_muscles=not args.no_dgf,
                                residual_rot=args.residual_rot,
-                               residual_trans=args.residual_trans)
+                               residual_trans=args.residual_trans,
+                               ignore_tendon_compliance=not args.keep_tendon_compliance,
+                               ignore_passive_forces=not args.keep_passive_forces,
+                               implicit_tendon=args.implicit_tendon)
     model_info = mp.process()
     if not args.keep_contacts:
         disabled = disable_contact_forces(model_info)
@@ -1114,8 +1184,8 @@ def main(argv=None):
     data = [export_trajectory(s) for s in sols]
     dt_out = args.mesh / 2.0            # Moco writes the trajectory at mesh/2
     grid = np.arange(args.start, args.end + dt_out * 0.5, dt_out)
-    st_labels, states, ct_labels, ctrls, seams, act_idx, exc_idx = stitch(
-        data, plan, grid)
+    (st_labels, states, ct_labels, ctrls, dt_labels, derivs,
+     seams, act_idx, exc_idx) = stitch(data, plan, grid)
     print(f"\nstitched onto {len(grid)} points at dt = {dt_out:g} s "
           f"({len(act_idx)} activations, {len(exc_idx)} excitations, "
           f"{len(ct_labels) - len(exc_idx)} residual/reserve controls)")
@@ -1149,9 +1219,11 @@ def main(argv=None):
         # files keep the scale-factor parameter columns.
         "num_parameters": "0",
     }
-    write_stitched_sto(sol_file, template, grid, st_labels + ct_labels,
-                       np.column_stack([states, ctrls]), header_override,
-                       n_states=len(st_labels), n_controls=len(ct_labels))
+    sol_cols = [states, ctrls] + ([derivs] if derivs.shape[1] else [])
+    write_stitched_sto(sol_file, template, grid, st_labels + ct_labels + dt_labels,
+                       np.column_stack(sol_cols), header_override,
+                       n_states=len(st_labels), n_controls=len(ct_labels),
+                       n_derivatives=len(dt_labels))
     write_stitched_sto(act_file, template, grid,
                        [st_labels[i] for i in act_idx], states[:, act_idx],
                        header_override={"num_parameters": 0},
