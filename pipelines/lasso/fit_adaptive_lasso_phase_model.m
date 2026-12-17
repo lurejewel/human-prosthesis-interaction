@@ -9,7 +9,7 @@ function [fit, lasso] = fit_adaptive_lasso_phase_model(stoFilePath, options)
 %
 %       y_m(t) = X(t) * beta_{g,m} + b_{g,m} + noise
 %
-%   where X is the 26-feature matrix (9 lCEN + 9 fATN + 8 joint kinematics) and
+%   where X is the 20-feature matrix (9 lCEN + 9 fATN + pelvis_tilt + pelvis_tilt_u) and
 %   y is the excitation target, using the censored adaptive-LASSO pipeline:
 %   weighted (Huber) OLS -> adaptive weights -> lambda path with per-lambda
 %   post-selection refit -> lambda choice -> Huber IRLS on the selected support.
@@ -49,8 +49,8 @@ function [fit, lasso] = fit_adaptive_lasso_phase_model(stoFilePath, options)
 %   数值/实现注意
 %   -------------
 %   * c 是 censoring floor，必须与接口 cleanOpts.floor 一致；
-%   * delaySteps 在加载阶段把 target 前移、features 后移；相位分组按 feature
-%     帧取（与在线 cal_muscle_excitation 一致），不随 target 平移；
+%   * delaySteps 在加载阶段把 target 前移、features 后移，相位索引同样平移，
+%     即设计行 j 按 target 帧 state(j+delaySteps) 分组（与 SCONE 参考控制器一致）；
 %   * lambda path 的每个点都做 refit，计算量较大，这是旧流程的设定；
 %   * beta 在 |beta| <= nzTol 处被强制置零，保证 mask 与结构零严格一致。
 

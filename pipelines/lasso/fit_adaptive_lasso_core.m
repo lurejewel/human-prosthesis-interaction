@@ -83,10 +83,10 @@ if numel(muscleNames) ~= numTargets
         'D.muscleNames has %d entries but Y has %d columns.', ...
         numel(muscleNames), numTargets);
 end
-nMus = (p - 8) / 2;
+nMus = (p - 2) / 2;
 if nMus < 1 || abs(nMus - round(nMus)) > 1e-12 || nMus ~= numTargets
     error('fit_adaptive_lasso_core:InvalidPredictorCount', ...
-        'size(X,2) must satisfy p = 2*#mus + 8 with #mus = %d. Got p = %d.', ...
+        'size(X,2) must satisfy p = 2*#mus + 2 with #mus = %d. Got p = %d.', ...
         numTargets, p);
 end
 if numel(wAll) ~= nSamples
@@ -175,11 +175,11 @@ optsCommon.originalScale = sX;
 optsCommon.parameterBounds = opts.parameterBounds;
 optsCommon.fixedBeta = [];
 
-%% ===== STEP 2B: PHASE INDICES (ALREADY ON THE FEATURE GRID) ==============
-% load_lasso_design_matrices already selected the phase indices on the feature
-% time grid (matching the online controller) and dropped out-of-range samples.
-% Here we only rebuild the boolean masks and check that the two groups stay
-% disjoint.
+%% ===== STEP 2B: PHASE INDICES (ALREADY ON THE TARGET GRID) ==============
+% load_lasso_design_matrices already shifted the phase indices by delaySteps
+% (so row j is grouped by state(j+delaySteps), matching the reference
+% controller) and dropped out-of-range samples.  Here we only rebuild the
+% boolean masks and check that the two groups stay disjoint.
 stanceIdx = D.phaseIdxMap.stance(:);
 swingIdx  = D.phaseIdxMap.swing(:);
 if any(stanceIdx < 1 | stanceIdx > nSamples) || ...
@@ -295,6 +295,58 @@ for m = 1:numTargets
 
         c_m = c;
         tolC = optsCommon.tolCensor;
+
+        % Fully censored (muscle, group): every sample sits at or below the
+        % floor, so no observation carries information about the latent
+        % excitation.  The exact solution is beta = 0, bias = c, which makes
+        % the clipped prediction identically c = y.  The lambda path has no
+        % valid point here, so short-circuit instead of letting the selection
+        % rule error out.
+        if ~useOverride && ~any(Y_phase > c_m + tolC)
+            if opts.verbose
+                fprintf('[%s|%s] fully censored -> beta=0, bias=%.4g\n', ...
+                    muscleNames{m}, phaseName, c_m);
+            end
+            nPh = numel(idx);
+            predFlat = c_m * ones(nPh, 1);
+            rmseFlat = weighted_rmse(Y_phase, predFlat, wPhase);
+            beta_OLS.(phaseName)(:, m) = 0;
+            b_OLS.(phaseName)(m) = c_m;
+            W.(phaseName)(:, m) = ones(p, 1);
+            Support.(phaseName){m} = zeros(p, 1);
+            stats_ada.(phaseName){m} = struct('exitType', 'skipped_fully_censored', ...
+                'iters', 0, 'converged', true, 'nnz', 0, 'lambda1', 0, 'lambda2', 0);
+            stats_refit.(phaseName){m} = struct('exitType', 'skipped_fully_censored', ...
+                'iters', 0, 'converged', true, 'nnz', 0, 'lambda1', 0, 'lambda2', 0, ...
+                'c', c_m, 'rho', rho, 'Ucount', 0, 'Ccount', nPh);
+            Beta_adaptive.(phaseName)(:, m) = 0;
+            Intercept_adaptive.(phaseName)(m) = c_m;
+            Beta_refit.(phaseName)(:, m) = 0;
+            Intercept_refit.(phaseName)(m) = c_m;
+            YPred_adaptive.(phaseName){m} = predFlat;
+            YPred_refit.(phaseName){m} = predFlat;
+            RMSE_adaptive.(phaseName)(m) = rmseFlat;
+            RMSE_refit.(phaseName)(m) = rmseFlat;
+            YPred_adaptive_full(idx, m) = predFlat;
+            YPred_refit_full(idx, m) = predFlat;
+            % Degenerate single-point path so downstream consumers
+            % (summary print, plot_full_data_knee) keep working.
+            LambdaPath.(phaseName){m} = struct( ...
+                'mode', 'fully_censored', ...
+                'selectedIdx', 1, 'selectedAlpha', 1, 'selectedLambda2', 0, ...
+                'selectedSupport', zeros(p, 1), 'supportSize', 0, ...
+                'supportPath', {{zeros(p, 1)}}, ...
+                'alphaGrid', 1, 'lambdaGrid', 0, 'lambda2Max', 0, 'b0AtZero', c_m, ...
+                'trainErrorAdaptive', rmseFlat, 'trainErrorRefit', rmseFlat, ...
+                'minTrainErrorRefit', rmseFlat, ...
+                'thresholdTrainErrorRefit', NaN, ...
+                'selectedTrainErrorRefit', rmseFlat, ...
+                'selectedTrainErrorAdaptive', rmseFlat, ...
+                'tolSelect', tolSelThis, ...
+                'selectionMetric', lambdaPathConfig.selectionMetric, ...
+                'selectionMode', selMode, 'minSupport', 0);
+            continue;
+        end
 
         if useOverride
             %% ---- mask-constrained refit on the frozen support -----------

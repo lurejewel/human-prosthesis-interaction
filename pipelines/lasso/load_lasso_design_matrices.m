@@ -2,7 +2,7 @@ function D = load_lasso_design_matrices(stoFilePath, options)
 %LOAD_LASSO_DESIGN_MATRICES  Build the regression system for LASSO fitting.
 %
 %   D = load_lasso_design_matrices(stoFilePath, options) reads a LASSO-ready
-%   .sto once and returns the 26-feature design matrix, the 9 right-leg
+%   .sto once and returns the 20-feature design matrix, the 9 right-leg
 %   excitation targets, the sample weights and the stance/swing row indices
 %   (already delay-aligned).  This is the expensive, data-only half of
 %   fit_adaptive_lasso_phase_model.m: it is independent of any resampling and
@@ -26,7 +26,7 @@ function D = load_lasso_design_matrices(stoFilePath, options)
 %   .Y            n x nMus excitation targets (right leg, canonical order)
 %   .w            n x 1   sample weights already trimmed by delaySteps
 %   .phaseIdxMap  .stance / .swing  row indices (column vectors), grouped by
-%                 the FEATURE frame of each row (as the online controller does)
+%                 the TARGET frame of each row (state(j+delaySteps))
 %   .phaseMask    .stance / .swing  logical n x 1 masks
 %   .muscleNames  1 x nMus cellstr
 %   .featureNames p x 1 cellstr (row order of X)
@@ -143,10 +143,10 @@ sX(sX == 0) = 1;
 X_std = (X_orig - muX) ./ sX;
 p = size(X_std, 2);
 
-nMus = (p - 8) / 2;
+nMus = (p - 2) / 2;
 if nMus < 1 || abs(nMus - round(nMus)) > 1e-12
     error('load_lasso_design_matrices:InvalidPredictorCount', ...
-        'size(X,2) must satisfy p = 2*#mus + 8. Got p = %d.', p);
+        'size(X,2) must satisfy p = 2*#mus + 2 (9 lCEN + 9 fATN + pelvis_tilt + pelvis_tilt_u). Got p = %d.', p);
 end
 if nMus ~= numTargets
     error('load_lasso_design_matrices:MuscleCountMismatch', ...
@@ -154,22 +154,25 @@ if nMus ~= numTargets
         nMus, numTargets);
 end
 
-%% ===== STEP 2B: PHASE GROUPS ON THE FEATURE TIME GRID ====================
+%% ===== STEP 2B: PHASE GROUPS ON THE TARGET TIME GRID ====================
 % X row j holds the features of raw frame j; Y row j is the excitation of raw
-% frame j+delaySteps.  The group must be taken from the FEATURE frame, because
-% that is what the online controller does: cal_muscle_excitation reads
-% dy.phase.r(frameIndex), which cal_gait_phase computed from the very same
-% state that produced lCEN/fATN/labelHistory.  Grouping by the target frame
-% instead would label transition frames with the next frame's phase, so the
-% coefficients would be fitted under a different labelling than the one used
-% at run time.  Raw indices are therefore used unshifted, only clipped to the
-% design-row range (the last delaySteps raw frames are targets only).
+% frame j+delaySteps.  The group must be taken from the TARGET frame, because
+% that is what the reference controller does: SCONE's GaitStateController
+% evaluates its ConditionalControllers at the time the excitation is produced,
+% reading sensors from delaySteps earlier:
+%     excitation(j+d) = f_group( state(j+d) )( features(j) )
+% So design row j belongs to the group of state(j+delaySteps).  Verified on
+% UN.sto: grouping by the feature frame instead mislabels the transition rows
+% (e.g. Landing->EarlyStance frames land in swing while their target is a
+% stance excitation), which injects stance-level values into the swing group.
 nSamples = size(X_std, 1);
 rawStanceIdx = phase.stanceIdx(:);
 rawSwingIdx = phase.swingIdx(:);
 
-stanceIdx = rawStanceIdx(rawStanceIdx >= 1 & rawStanceIdx <= nSamples);
-swingIdx = rawSwingIdx(rawSwingIdx >= 1 & rawSwingIdx <= nSamples);
+stanceIdx = rawStanceIdx(rawStanceIdx > delaySteps) - delaySteps;
+swingIdx = rawSwingIdx(rawSwingIdx > delaySteps) - delaySteps;
+stanceIdx = stanceIdx(stanceIdx >= 1 & stanceIdx <= nSamples);
+swingIdx = swingIdx(swingIdx >= 1 & swingIdx <= nSamples);
 
 stanceMask = false(nSamples, 1);
 stanceMask(stanceIdx) = true;

@@ -490,22 +490,22 @@ function groups = group_indices(p)
 % Input: p = size(X,2) = total number of features
 % Output: groups = cell array of 3 groups, each containing column indices
 %
-% Assumes: p = 2*nMus + 8 (e.g., 26 = 2*9 + 8 for 9 muscles)
-%   Group 1: muscle activations (columns 1 to nMus)
-%   Group 2: post-activation effects (columns nMus+1 to 2*nMus)
-%   Group 3: other features (columns 2*nMus+1 to 2*nMus+8)
+% Assumes: p = 2*nMus + 2 (e.g., 20 = 2*9 + 2 for 9 muscles)
+%   Group 1: fiber length feedbacks (columns 1 to nMus)
+%   Group 2: mtu force feedbacks (columns nMus+1 to 2*nMus)
+%   Group 3: pelvis kinematics (columns 2*nMus+1 to 2*nMus+2)
 
-nMus = (p - 8) / 2;
+nMus = (p - 2) / 2;
 if nMus < 1 || abs(nMus - round(nMus)) > eps(max(1, nMus))
     error('sgl_fit:InvalidPredictorCount', ...
-        'size(X,2) must satisfy p = 2*#mus + 8. Got p = %d.', p);
+        'size(X,2) must satisfy p = 2*#mus + 2. Got p = %d.', p);
 end
 nMus = round(nMus);
 
 groups = {
     1:nMus                          % group 1: fiber length feedbacks
     (nMus + 1):(2 * nMus)          % group 2: mtu force feedbacks
-    (2 * nMus + 1):(2 * nMus + 8)  % group 3: kinematics / proprioception feedbacks
+    (2 * nMus + 1):(2 * nMus + 2)  % group 3: pelvis kinematics feedbacks
     };
 end
 

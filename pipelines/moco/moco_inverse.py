@@ -716,30 +716,32 @@ def parse_args(argv=None):
                    help="burn-in [s] solved and discarded on each side of a "
                         "segment; must exceed ~5x the 40 ms deactivation time "
                         "constant, i.e. >= 0.2 s")
-    p.add_argument("--mesh", type=float, default=0.002,
-                   help="mesh interval [s]. Default 2 ms (5 steps per ~10 ms "
-                        "activation time constant). 0.02 is only for quick "
-                        "exploration -- it produces non-physiological "
-                        "excitation/activation chatter")
+    p.add_argument("--mesh", type=float, default=0.02,
+                   help="mesh interval [s]. Default 20 ms: fast, but it leaves "
+                        "mesh-scale excitation/activation chatter, so "
+                        "muscle-level conclusions need ~2 ms")
     p.add_argument("--full", action="store_true",
                    help="use the whole 60 s window (180-240 s)")
     p.add_argument("--smoke", action="store_true",
                    help="tiny 0.3 s window, to verify the stack")
     p.add_argument("--no-dgf", action="store_true",
                    help="keep the original Millard2012 muscles")
-    p.add_argument("--keep-tendon-compliance", action="store_true",
-                   help="do NOT apply ModOpIgnoreTendonCompliance; the fiber "
-                        "length becomes a state and the problem is stiffer")
-    p.add_argument("--keep-passive-forces", action="store_true",
-                   help="do NOT apply ModOpIgnorePassiveFiberForcesDGF")
-    p.add_argument("--implicit-tendon", action="store_true",
-                   help="with --keep-tendon-compliance, use implicit tendon "
-                        "compliance dynamics (avoids the stiff tendon ODE)")
+    p.add_argument("--rigid-tendon", action="store_true",
+                   help="apply ModOpIgnoreTendonCompliance; default keeps a "
+                        "compliant tendon, whose fiber length becomes a state")
+    p.add_argument("--ignore-passive-forces", action="store_true",
+                   help="apply ModOpIgnorePassiveFiberForcesDGF; default keeps "
+                        "passive fiber forces")
+    p.add_argument("--explicit-tendon", action="store_true",
+                   help="do not use implicit tendon compliance dynamics; "
+                        "default uses them, which a 20 ms mesh requires "
+                        "(the explicit tendon ODE diverges)")
     p.add_argument("--saturation-penalty-muscles", nargs="*", default=None,
-                   help="muscles that get an extra high-exponent control cost "
-                        "to discourage saturating their excitation")
-    p.add_argument("--saturation-penalty-all", action="store_true",
-                   help="apply the saturation penalty to every muscle")
+                   help="apply the saturation penalty to these muscles only; "
+                        "default applies it to every muscle")
+    p.add_argument("--no-saturation-penalty", action="store_true",
+                   help="disable the saturation penalty (default: on, on every "
+                        "muscle)")
     p.add_argument("--saturation-penalty-exponent", type=float, default=8.0)
     p.add_argument("--saturation-penalty-weight", type=float, default=10.0)
     p.add_argument("--keep-contacts", action="store_true",
@@ -774,9 +776,8 @@ def parse_args(argv=None):
                         "/forceset/<muscle> control names for the 10 muscles "
                         "with processed sEMG.  Adds a MocoControlTrackingGoal "
                         "on the excitation controls.")
-    p.add_argument("--emg-weight", type=float, default=0.1,
-                   help="weight of the sEMG control-tracking goal "
-                        "(default 0.1; soft prior relative to excitation_effort)")
+    p.add_argument("--emg-weight", type=float, default=10.0,
+                   help="weight of the sEMG control-tracking goal")
     p.add_argument("--emg-initial-guess", default=None,
                    help="MocoTrajectory (.sto) used as the initial guess")
     p.add_argument("--emg-leg", choices=["both", "right"], default="both",
@@ -877,11 +878,11 @@ def add_saturation_penalty_goal(problem, args, model):
     u = 1, 0.17 at u = 0.8 and 0.004 at u = 0.5, so it discourages saturating
     the control without touching the low-activation regime.
     """
-    if args.saturation_penalty_all:
+    if args.saturation_penalty_muscles:
+        names = list(args.saturation_penalty_muscles)
+    else:
         names = [model.getMuscles().get(i).getName()
                  for i in range(model.getMuscles().getSize())]
-    else:
-        names = args.saturation_penalty_muscles
     goal = osim.MocoControlGoal("saturation_penalty", 1.0)
     goal.setExponent(int(args.saturation_penalty_exponent))
     goal.setWeightForControlPattern(".*", 0.0)
@@ -969,8 +970,7 @@ def solve_segment(args, mp, ik_file, seg, n_total):
           f"keep [{seg['retain'][0]:.3f}, {seg['retain'][1]:.3f}] s")
     t_start = time.time()
     try:
-        if args.sagittal_cost or args.emg_tracking or args.saturation_penalty_muscles \
-                or args.saturation_penalty_all:
+        if args.sagittal_cost or args.emg_tracking or not args.no_saturation_penalty:
             # MocoInverse builds its own MocoStudy and an "excitation_effort"
             # MocoControlGoal.  initialize() hands that study back, so we can
             # change goal weights and add an EMG tracking goal before solving.
@@ -996,10 +996,9 @@ def solve_segment(args, mp, ik_file, seg, n_total):
                 print(f"    sagittal reserves: weight {ssw:g}")
             if args.emg_tracking:
                 add_emg_tracking_goal(problem, model, args)
-            if args.saturation_penalty_muscles or args.saturation_penalty_all:
+            if not args.no_saturation_penalty:
                 add_saturation_penalty_goal(problem, args, model)
-            if args.emg_tracking or args.saturation_penalty_muscles \
-                    or args.saturation_penalty_all:
+            if args.emg_tracking or not args.no_saturation_penalty:
                 solver = osim.MocoCasADiSolver.safeDownCast(study.updSolver())
                 solver.resetProblem(problem)
                 print(f"    solver sparsity="
@@ -1101,8 +1100,9 @@ def main(argv=None):
     print(f"grf        : {grf_xml}")
     print(f"window     : {args.start} - {args.end} s")
     print(f"muscles    : {'Millard2012 (unchanged)' if args.no_dgf else 'DeGrooteFregly2016'}")
-    print(f"tendon     : {'compliant (fiber length is a state)' if args.keep_tendon_compliance else 'rigid'}")
-    print(f"passive    : {'kept' if args.keep_passive_forces else 'ignored'}")
+    print(f"tendon     : {'rigid' if args.rigid_tendon else 'compliant (fiber length is a state)'}")
+    print(f"passive    : {'ignored' if args.ignore_passive_forces else 'kept'}")
+    print(f"tendon dyn : {'explicit' if args.explicit_tendon else 'implicit'}")
     print(f"contacts   : {'KEPT (double-counts GRF!)' if args.keep_contacts else 'disabled'}")
     print(f"data span  : {data_start:.1f} - {data_end:.1f} s")
     print(f"segments   : {len(plan)} x {args.segment:g} s kept, "
@@ -1138,9 +1138,9 @@ def main(argv=None):
     mp = build_model_processor(grf_xml, use_dgf_muscles=not args.no_dgf,
                                residual_rot=args.residual_rot,
                                residual_trans=args.residual_trans,
-                               ignore_tendon_compliance=not args.keep_tendon_compliance,
-                               ignore_passive_forces=not args.keep_passive_forces,
-                               implicit_tendon=args.implicit_tendon)
+                               ignore_tendon_compliance=args.rigid_tendon,
+                               ignore_passive_forces=args.ignore_passive_forces,
+                               implicit_tendon=not args.explicit_tendon)
     model_info = mp.process()
     if not args.keep_contacts:
         disabled = disable_contact_forces(model_info)

@@ -105,8 +105,13 @@ python run_bform_outer.py --workers 4 --max-updates 40
 - `--max-updates 10`：限制本次外层更新数；
 - `--init-s "1,1,1,1,1,1,1,1,1,1"`：修改第 0 代的 10 个 s；
 - `--init-guess <B-form轨迹.sto>`：仅给第 0 代提供自定义初值；
-- `--mesh 0.002 --tol 1e-4 --max-iter 5000`：默认生产数值设置；
-- `--emg-weight 20`：默认与 SQR B-form continuation 一致。
+- `--mesh 0.02 --tol 1e-4 --max-iter 5000`：默认数值设置；
+- `--emg-weight 10`：默认 sEMG 跟踪权重；
+- `--emg-leg right`：只跟踪右腿 5 块（默认 `both`）；
+- `--window T0 T1` / `--ref` / `--model-file` / `--ik-file` / `--grf-xml` / `--moco-script` / `--out-dir`：显式覆盖默认路径；
+- `--rigid-tendon` / `--ignore-passive-forces` / `--explicit-tendon`：退回"刚性肌腱 / 忽略被动力 / 显式肌腱动力学"；
+- `--no-saturation-penalty`：关闭饱和惩罚（默认对所有肌肉开启，指数 8、权重 10）；
+- `--reuse-chunks`：跳过已解完且 `solved=True` 的 chunk，用于超时后续跑。
 
 ## 6. 最终结果与检查
 

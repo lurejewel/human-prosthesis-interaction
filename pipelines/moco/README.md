@@ -65,12 +65,11 @@ python experiments\moco\moco_env_check.py
 # 2) 冒烟测试：0.3 s 窗口，几分钟内跑完
 python experiments\moco\moco_inverse.py --smoke
 
-# 3) 默认算例：180.0-181.5 s（约 1.4 个步态周期），mesh 2 ms（750 个网格间隔，
-#    输出网格 1 ms）
+# 3) 默认算例：180.0-181.5 s（约 1.4 个步态周期），默认网格 20 ms
 python experiments\moco\moco_inverse.py
 
-# 4) 指定窗口 / 网格（粗网格用于快速试算）
-python experiments\moco\moco_inverse.py --start 180 --end 182 --mesh 0.02
+# 4) 指定窗口 / 网格（细网格用于肌肉层面的结论）
+python experiments\moco\moco_inverse.py --start 180 --end 182 --mesh 0.002
 ```
 
 脚本**不依赖 `conda activate`**：`moco_bootstrap.py` 会自己去解释器旁边找
@@ -82,7 +81,7 @@ CasADi 插件目录并设置 `CASADIPATH` / `PATH`。所以用
 | 参数 | 默认 | 说明 |
 |------|------|------|
 | `--start` / `--end` | 180.0 / 181.5 | 分析窗口 [s]，数据本身覆盖 180–240 s |
-| `--mesh` | **0.002** | 配点网格间隔 [s]。默认 2 ms（约 5 个配点/激活时间常数，足够精确）；**0.001 在本 Moco 版本下无法收敛**（见下文「网格精度」）；快速试算用 `--mesh 0.02` |
+| `--mesh` | **0.02** | 配点网格间隔 [s]。默认 20 ms；`0.001` 在本 Moco 版本下无法收敛（见下文「网格精度」） |
 | `--full` | — | 用满 60 s 窗口，**非常慢**，仅作说明 |
 | `--smoke` | — | 0.3 s 窗口（默认网格）的极短算例 |
 | `--filter-hz` | 15.0 | IK 坐标低通截止频率；**必须与 GRF 的截止频率一致**（见第五节第 6 条）；`0` 表示不滤波 |
@@ -91,6 +90,13 @@ CasADi 插件目录并设置 `CASADIPATH` / `PATH`。所以用
 | `--keep-contacts` | — | 保留模型自带的 HuntCrossley 接触力（一般不要） |
 | `--sagittal-cost` | — | 把非矢状面 reserve（hip adduction/rotation、腰椎 3 个）的 cost 权重设为 **0**；矢状面 reserve（hip flexion、knee、ankle）仍为 1。用于下游是 2D 矢状面模型的场景：非矢状面 reserve 仍保留为作动器，只是不计入目标函数 |
 | `--no-dgf` | — | 保留原始 Millard2012 肌肉。**MocoInverse 用不了**，见第五节第 8 条 |
+| `--rigid-tendon` | — | 应用 `ModOpIgnoreTendonCompliance`；**默认是柔性肌腱**（纤维长度成为状态） |
+| `--ignore-passive-forces` | — | 应用 `ModOpIgnorePassiveFiberForcesDGF`；**默认保留被动力** |
+| `--explicit-tendon` | — | 不用隐式肌腱动力学；**默认用隐式**（20 ms 网格下显式肌腱 ODE 会发散） |
+| `--saturation-penalty-muscles` | 全部肌肉 | 只对这些肌肉施加饱和惩罚；**默认对所有肌肉施加** |
+| `--no-saturation-penalty` | — | 关闭饱和惩罚 |
+| `--saturation-penalty-exponent` / `--saturation-penalty-weight` | 8 / 10 | 饱和惩罚的指数与权重 |
+| `--emg-weight` | 10 | sEMG 跟踪项权重 |
 | `--tol` / `--max-iter` | 1e-3 / 3000 | 求解器收敛容差与最大迭代 |
 | `--allow-large` | — | 覆盖内存护栏（不建议，见下文「内存与窗口长度」） |
 | `--tag` | — | 输出文件名后缀 |
@@ -112,7 +118,8 @@ CasADi 的 NLP 规模 = 网格间隔数 × 每个时间点的变量数（本模�
 | 窗口 × 网格 | 间隔数 | 内存估算 | 结论 |
 |-------------|-------|---------|------|
 | 1.5 s × 2 ms | 750 | ~2.2 GB | ✅ 已收敛（约 2 min） |
-| **2 s 片段 × 2 ms（当前默认，实际求解 3 s）** | **1,500** | **~4.2 GB** | ✅ 已收敛（约 3–5 min/段） |
+| 2 s 片段 × 2 ms（实际求解 3 s） | 1,500 | ~4.2 GB | ✅ 已收敛（约 3–5 min/段） |
+| **2 s 片段 × 20 ms（当前默认，实际求解 3 s）** | **150** | **~0.4 GB** | ✅ 已收敛 |
 | 20 s × 2 ms（整段求解） | 10,000 | ~29 GB | ❌ `bad allocation` 崩溃 |
 | 20 s × 20 ms | 1,000 | ~2.9 GB | ⚠️ 能收敛，但激励/激活有锯齿，**不可用于肌肉结论** |
 
@@ -240,16 +247,19 @@ MocoInverse 解决的是**肌肉冗余问题**：给定实测运动学（以及�
 1. **模型处理**（`ModelProcessor`）
    - 载入 `SQR_simbody.osim`
    - `ModOpAddExternalLoads` 挂上实测 GRF
-   - `ModOpIgnoreTendonCompliance` + `ModOpReplaceMusclesWithDeGrooteFregly2016`
-     + `ModOpIgnorePassiveFiberForcesDGF` + `ModOpScaleActiveFiberForceCurveWidthDGF(1.5)`
-     —— DeGrooteFregly2016 是 Moco 推荐、数值条件更好的肌肉模型
+   - `ModOpReplaceMusclesWithDeGrooteFregly2016` + `ModOpScaleActiveFiberForceCurveWidthDGF(1.5)`
+     + `ModOpUseImplicitTendonComplianceDynamicsDGF`
+     —— DeGrooteFregly2016 是 Moco 推荐、数值条件更好的肌肉模型；
+     **默认保留肌腱顺应性和被动力**（`--rigid-tendon` / `--ignore-passive-forces` 可退回旧设定）
    - `ModOpAddResiduals` 给 6 个骨盆自由度加残差作动器
    - `ModOpAddReserves(1.0)` 给其余 13 个自由度（含无肌肉跨越的 3 个腰椎自由度）加储备作动器
 2. **关闭模型自带的 HuntCrossley 足部接触力** —— 已经用了实测 GRF，接触模型再算一遍
    就是重复计力
 3. **预处理运动学**：15 Hz 零相位低通滤波 + **角度由度转弧度**
 4. **预处理 GRF**：裁到分析窗口
-5. `osim.MocoInverse` 求解，写出解、激活、残差报告
+5. **饱和惩罚**（默认开启，对所有肌肉）：第二个 `MocoControlGoal`，指数 8、权重 10，
+   只在 excitation 接近 1 时才起作用（u=1 时贡献 1，u=0.8 时 0.17，u=0.5 时 0.004）
+6. `osim.MocoInverse` 求解，写出解、激活、残差报告
 
 ---
 

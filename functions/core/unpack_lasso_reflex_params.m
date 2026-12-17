@@ -46,7 +46,7 @@ if isfield(reflexParamMap, 'nGroups') && ~isempty(reflexParamMap.groups)
         gm = reflexParamMap.groups(g);
 
         % ---- reconstruct group beta ----
-        betaMat = zeros(26, 9);
+        betaMat = zeros(20, 9);
         betaMat(gm.betaLinIdx) = paramVec(gm.betaStart : gm.betaEnd);
         groupBeta{g} = betaMat;
 
@@ -72,7 +72,7 @@ else
         ph = reflexParamMap.phases(p);
 
         % ---- reconstruct beta ----
-        betaMat = zeros(26, 9);
+        betaMat = zeros(20, 9);
         betaMat(ph.betaLinIdx) = paramVec(ph.betaStart : ph.betaEnd);
         reflexParams.beta{p} = betaMat;
 

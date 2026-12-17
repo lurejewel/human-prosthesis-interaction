@@ -795,11 +795,14 @@ feature: X(t_{k-1})    -> 去掉最后一个样本
 
 默认 `delaySteps = 1`，100 Hz 下就是 10 ms 反射延迟。
 
-相位分组按 **feature 帧**取，不随 target 平移：设计行 `j` 的特征来自原始帧 `j`，
-`phaseIdxMap` 就用原始帧 `j` 的 `leg1_r.state` 判 stance/swing。这与在线
-`cal_muscle_excitation` 一致——它读的 `dy.phase.r(frameIndex)` 和 lCEN/fATN/
-labelHistory 出自同一个物理状态。若按 target 帧（`j+delaySteps`）分组，相位切换
-帧会被贴上下一帧的相位标签，系数就在与运行时不同的标注下拟合出来。
+相位分组按 **target 帧**取，随 `delaySteps` 一起平移：设计行 `j` 的特征来自原始帧 `j`，
+`phaseIdxMap` 用原始帧 `j+delaySteps` 的 `leg1_r.state` 判 stance/swing。这与生成
+UN.sto 的 SCONE 参考控制器一致——它的 ConditionalController 在产生 excitation 的时刻
+求值，读的是 `delaySteps` 之前的传感器：
+`excitation(j+d) = f_group(state(j+d))(features(j))`。
+
+若改按 feature 帧分组，相位切换帧会被贴错标签（Landing→EarlyStance 的行落进 swing，
+而它的 target 是 stance 的 excitation），把 stance 幅值的样本注进 swing 组。
 
 ### 6.2 设计矩阵
 

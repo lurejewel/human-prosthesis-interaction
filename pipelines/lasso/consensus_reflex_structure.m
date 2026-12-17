@@ -4,7 +4,7 @@ function C = consensus_reflex_structure(masks, opts)
 %   C = consensus_reflex_structure(masks, opts)
 %
 %   `masks` is a K x nGroups cell array; masks{k,g} is the p x nMus logical
-%   structure (26 x 9 for the current 9-muscle controller) recovered by
+%   structure (20 x 9 for the current 9-muscle controller) recovered by
 %   replicate k for phase group g.  This function turns the ensemble into:
 %
 %     * Pi{g}          per-entry selection frequency (the "confidence map"),

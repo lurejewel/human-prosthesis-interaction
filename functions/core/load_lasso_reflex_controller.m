@@ -73,7 +73,7 @@ end
 %% ---- build reflexTemplate ----
 reflexTemplate = struct();
 reflexTemplate.controllerType  = 'lasso_linear_phase';
-reflexTemplate.nFeatures       = 26;
+reflexTemplate.nFeatures       = 20;
 reflexTemplate.nMusclesPerSide = 9;
 reflexTemplate.nPhases         = nPhases;
 reflexTemplate.phaseIds        = lasso.phaseIds(:).';
@@ -126,7 +126,7 @@ end
 %% ---- build reflexParamMap ----
 reflexParamMap = struct();
 reflexParamMap.controllerType  = 'lasso_linear_phase';
-reflexParamMap.nFeatures       = 26;
+reflexParamMap.nFeatures       = 20;
 reflexParamMap.nMusclesPerSide = 9;
 reflexParamMap.nPhases         = nPhases;
 reflexParamMap.phaseIds        = lasso.phaseIds(:).';
@@ -147,8 +147,8 @@ if useGrouped
 
         % ---- validate shapes with clear error messages ----
         betaMat = grp.beta;
-        if ~isnumeric(betaMat) || ~isequal(size(betaMat), [26, 9])
-            error('Group %d (%s): beta must be a 26×9 numeric matrix, got %s.', ...
+        if ~isnumeric(betaMat) || ~isequal(size(betaMat), [20, 9])
+            error('Group %d (%s): beta must be a 20×9 numeric matrix, got %s.', ...
                 g, grp.label, mat2str(size(betaMat)));
         end
         biasVec = grp.bias;
@@ -158,8 +158,8 @@ if useGrouped
         end
         biasVec = biasVec(:)';     % 1×9
         maskMat = grp.mask;
-        if ~islogical(maskMat) || ~isequal(size(maskMat), [26, 9])
-            error('Group %d (%s): mask must be a 26×9 logical matrix, got %s (%s).', ...
+        if ~islogical(maskMat) || ~isequal(size(maskMat), [20, 9])
+            error('Group %d (%s): mask must be a 20×9 logical matrix, got %s (%s).', ...
                 g, grp.label, mat2str(size(maskMat)), class(maskMat));
         end
 
@@ -215,7 +215,7 @@ if useGrouped
 else
     % ---- legacy: per-phase layout ----
     for p = 1:nPhases
-        betaMat  = lasso.beta{p};   % 26×9
+        betaMat  = lasso.beta{p};   % 20×9
         biasVec  = lasso.bias{p}(:)';  % 1×9
         maskMat  = reflexTemplate.mask{p};
 
@@ -226,7 +226,7 @@ else
         end
 
         % ---- column-major linear indices of sparse beta entries ----
-        betaLinIdx = find(maskMat);   % column-major into 26×9
+        betaLinIdx = find(maskMat);   % column-major into 20×9
         nBeta      = numel(betaLinIdx);
 
         betaStart = numel(initPara) + 1;
@@ -303,7 +303,7 @@ if ~isfield(lasso, 'bias') && ~isfield(lasso, 'b')
 end
 if ~iscell(lasso.beta)
     error(['Legacy LASSO struct: "beta" must be a cell array of per-phase ' ...
-           '26×9 matrices.']);
+           '20×9 matrices.']);
 end
 if isfield(lasso, 'bias')
     if ~iscell(lasso.bias)
@@ -318,7 +318,7 @@ else
 end
 if isfield(lasso, 'mask') && ~iscell(lasso.mask)
     error(['Legacy LASSO struct: "mask" must be a cell array of per-phase ' ...
-           '26×9 logical matrices.']);
+           '20×9 logical matrices.']);
 end
 
 %% ---- phase count ----
@@ -356,8 +356,8 @@ assert(numel(lasso.bias) == nPhases, ...
 
 for p = 1:nPhases
     [br, bc] = size(lasso.beta{p});
-    assert(br == 26 && bc == 9, ...
-        'Phase %d: beta must be 26×9, got %d×%d.', p, br, bc);
+    assert(br == 20 && bc == 9, ...
+        'Phase %d: beta must be 20×9, got %d×%d.', p, br, bc);
     biasVec = lasso.bias{p}(:)';
     assert(numel(biasVec) == 9, ...
         'Phase %d: bias must have 9 elements, got %d.', p, numel(biasVec));
@@ -365,8 +365,8 @@ for p = 1:nPhases
 
     if isfield(lasso, 'mask')
         [mr, mc] = size(lasso.mask{p});
-        assert(mr == 26 && mc == 9, ...
-            'Phase %d: mask must be 26×9, got %d×%d.', p, mr, mc);
+        assert(mr == 20 && mc == 9, ...
+            'Phase %d: mask must be 20×9, got %d×%d.', p, mr, mc);
         assert(islogical(lasso.mask{p}), ...
             'Phase %d: mask must be logical.', p);
     end

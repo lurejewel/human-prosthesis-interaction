@@ -400,7 +400,7 @@ options.lambdaPathConfig = struct('nLambda',60, 'lambdaMinRatio',1e-4, ...
     'selectionMetric','post_refit_train_censored_rmse');
 
 nMusPerSide = numel(ds.muscleNames) / 2;
-nFeatures = 2*nMusPerSide + 8;
+nFeatures = 2*nMusPerSide + 2;
 Q = 2 * ones(nFeatures, nMusPerSide);
 jointsFirst = 2*nMusPerSide + 1;
 for m = 1:nMusPerSide
@@ -413,9 +413,8 @@ kneeMuscles  = find(ismember(muscleNames, {'hamstrings_r','bifemsh_r','rect_fem_
 ankleMuscles = find(ismember(muscleNames, {'gastroc_r','soleus_r','tib_ant_r'}));
 assert(numel(hipMuscles)==4 && numel(kneeMuscles)==5 && numel(ankleMuscles)==3, ...
     'Muscle names do not match the anatomical prior.');
-Q(jointsFirst+(0:3), hipMuscles)   = 2;
-Q(jointsFirst+(4:5), kneeMuscles)  = 2;
-Q(jointsFirst+(6:7), ankleMuscles) = 2;
+% 只有 pelvis_tilt / pelvis_tilt_u 两行关节特征，knee / ankle 肌肉无专属行可放宽。
+Q(jointsFirst:end, hipMuscles) = 2;
 options.penaltyMatrix  = Q;
 options.sampleWeight   = ds.sampleWeight(:);
 options.preprocessing  = ds.meta;
@@ -443,6 +442,7 @@ delay = round(0.010 / dt);
 stLaw = s.modelStaticProp;
 stLaw.simInfo.stepTime = dt;
 stLaw.simInfo.endTime  = (nT + 2) * dt;
+stLaw.muscle.delay    = delay;   % 必须与数据网格一致，否则在线侧会差一帧
 mi = ModelInfo(stLaw);
 mi.reflexParamMap = s.reflexParamMap;
 mi.reflexTemplate = s.reflexTemplate;
@@ -468,7 +468,8 @@ rows = 1:(nT - delay);
 nF = numel(rows);
 pred = zeros(nF, 18);
 for i = 1:nF
-    e = cal_muscle_excitation(mi, rows(i) + 1);
+    % excitation(j+d) 用 features(j) + phase(j+d)；原始帧 r 装在在线帧 r+1
+    e = cal_muscle_excitation(mi, rows(i) + delay + 1);
     pred(i, :) = e';
 end
 target = T.data(rows + delay, cellfun(@(n) col([n '.excitation']), musNames));

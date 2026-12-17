@@ -19,7 +19,7 @@ function opts = lasso_fit_default_options(options)
 %   sampleWeight []            (all ones; length n or n+delaySteps)
 %   robustInitIter 2, robustIter 2, huberDeltaFactor 1.345
 %   parameterBounds [-5,5]   original-unit beta and intercept bounds
-%   penaltyMatrix {}         26 x nMuscle matrix or per-group cell array
+%   penaltyMatrix {}         20 x nMuscle matrix or per-group cell array
 %   verbose true
 %   groupLabels {'stance','swing'}, groupPhases {[0 1],[2 3 4]}
 %   source 'MocoInverse', preprocessing struct()

@@ -58,9 +58,20 @@ end
 function exc = lasso_excitation(modelInfo, frameIndex)
 % LASSO sparse linear-phase controller.
 %   excitation_side = A_side * beta{phaseIdx} + bias{phaseIdx}
+%
+% Group comes from the gait phase at the EXCITATION time (frameIndex); the
+% features come from `delay` frames earlier.  This matches the SCONE
+% reference controller, which evaluates its ConditionalControllers at the
+% time the excitation is produced while reading sensors from delaySteps ago:
+%     excitation(k) = f_group( state(k) )( features(k - delay) )
+% The identification pipeline groups design row j by state(j+delaySteps) for
+% the same reason (load_lasso_design_matrices.m STEP 2B); grouping by the
+% feature frame on both sides would leave a one-frame phase offset between
+% the fitted model and what runs online.
 
 rp = modelInfo.reflexParams;
 rt = modelInfo.reflexTemplate;
+featFrame = max(1, frameIndex - modelInfo.st.muscle.delay);
 
 % ---- right leg ----
 phaseR = modelInfo.dy.phase.r(frameIndex);
@@ -68,7 +79,7 @@ phaseIdxR = find(rt.phaseIds == phaseR, 1);
 if isempty(phaseIdxR)
     error('LASSO: unknown right-leg phase ID %d at frame %d.', phaseR, frameIndex);
 end
-A_R = extract_lasso_reflex_features(modelInfo, 'right', frameIndex);
+A_R = extract_lasso_reflex_features(modelInfo, 'right', featFrame);
 excR = A_R * rp.beta{phaseIdxR} + rp.bias{phaseIdxR};  % 1×9
 
 % ---- left leg (same canonical beta/bias, different features) ----
@@ -77,7 +88,7 @@ phaseIdxL = find(rt.phaseIds == phaseL, 1);
 if isempty(phaseIdxL)
     error('LASSO: unknown left-leg phase ID %d at frame %d.', phaseL, frameIndex);
 end
-A_L = extract_lasso_reflex_features(modelInfo, 'left', frameIndex);
+A_L = extract_lasso_reflex_features(modelInfo, 'left', featFrame);
 excL = A_L * rp.beta{phaseIdxL} + rp.bias{phaseIdxL};  % 1×9
 
 % ---- assemble 18×1 column: [right 1:9; left 10:18] ----

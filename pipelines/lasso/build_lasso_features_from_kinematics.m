@@ -1,6 +1,6 @@
 function F = build_lasso_features_from_kinematics(modelFile, time, q, qdot, ...
     activation, muscleNames, qNames, opts)
-%BUILD_LASSO_FEATURES_FROM_KINEMATICS 由 q/qdot/activation 重建 26 个 LASSO 特征。
+%BUILD_LASSO_FEATURES_FROM_KINEMATICS 由 q/qdot/activation 重建 LASSO 特征。
 %
 % 这个函数在整个链路中的位置
 % --------------------------
@@ -10,7 +10,7 @@ function F = build_lasso_features_from_kinematics(modelFile, time, q, qdot, ...
 %   10–18 归一化 MTU 力 fATN = F_fiber_along_tendon / Fmax
 %         注意：fATN 对“所有肌肉统一缩放 Fmax”是不变的（分子也按同一比例
 %         缩放）；只有 lopt/tendon slack/几何或非均匀 Fmax 改变才会改变它。
-%   19–26 pelvis_tilt / hip / knee / ankle 的角度与角速度
+%   19–20 pelvis_tilt 的角度与角速度
 %
 % MocoInverse 的结果里有 q、qdot、activation，但没有 lCEN/fATN。因此需要
 % 在“给定运动 + 给定 activation”的条件下，重建肌肉的纤维长度状态并计算

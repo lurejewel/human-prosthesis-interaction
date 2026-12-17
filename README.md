@@ -1,6 +1,8 @@
 # Predictive Forward Simulation of Human Walking
 *A Reflex-Based Musculoskeletal Model Optimised via CMA-ES*
 
+**English** | [简体中文](README.zh-CN.md)
+
 ## Overview
 
 This repository provides a predictive, experimental-data-free forward dynamic
@@ -11,7 +13,7 @@ predefined joint trajectories are required.
 
 **Active controller (v2.1)** — the reflex controller is a **LASSO-informed
 sparse linear phase controller** where each gait phase (or phase group) uses a
-learned 26 × 9 coefficient matrix.  The LASSO controller is initialised from
+learned 20 × 9 coefficient matrix.  The LASSO controller is initialised from
 experimental data and then refined by CMA-ES inside the forward-dynamics loop.
 
 > **Legacy (v1.0):** a hand-crafted physiological controller with 28 optimisable
@@ -29,9 +31,10 @@ experimental data and then refined by CMA-ES inside the forward-dynamics loop.
 > obsolete 3-argument `cal_gait_phase` API and missing `subject01` assets;
 > `functions/utils/DEPRECATED_read_trc_file.m` — legacy `.trc` visualization
 > with missing assets.  None of these is part of an active pipeline.
-> By contrast,
-> [`Adaptive_LASSO_StanceSwing.m`](<Sparse Group LASSO Validation/Adaptive_LASSO_StanceSwing.m>)
-> is **not** deprecated: it remains the supported legacy `UN.sto` entry point.
+> The legacy `UN.sto` / SCONE identification path (`Adaptive_LASSO_StanceSwing.m`)
+> was **removed** in v3.0; `UN.sto` survives only as a test fixture
+> (`tests/fixtures/UN.sto`).  The measured-data MocoInverse pipeline is the
+> sole identification front end.
 
 ---
 
@@ -195,12 +198,31 @@ Then set `trialDir` in the demo to the same folder and run CMA-ES; the demo
 reads `<trial>/lasso/lasso_controller.mat` and writes checkpoint/opt_result
 to `<trial>/sim/`.
 
+The 20 features are 9 normalised fibre lengths + 9 normalised MTU forces of the
+same-side muscles, plus `pelvis_tilt` and `pelvis_tilt_u`.  Hip / knee / ankle
+angles and velocities are deliberately **not** features.
+
 The full-data identification uses per-muscle/phase knee selection, hard
-`[-5,5]` bounds for beta and bias, and a `26×9` soft penalty matrix `Q`:
-self length/force feedback = 1, other allowed feedback = 2, and
-non-associated joint angle/velocity = 10.  `Q` affects structure selection,
-not the final unpenalised refit.  Every selected gain and bias is printed;
+`[-5,5]` bounds for beta and bias, and a `20×9` soft penalty matrix `Q`:
+self length/force feedback = 1, other muscle feedback = 2, and pelvis
+tilt/velocity = 2 for the hip muscles (`hamstrings`, `glut_max`, `iliopsoas`,
+`rect_fem`) and 10 otherwise.  `Q` affects structure selection, not the final
+unpenalised refit.  Every selected gain and bias is printed;
 `<trial>/lasso/lasso_sparsity_knee.png` shows the Pareto paths.
+
+Two details of the fit are worth knowing:
+
+- **Phase grouping uses the target frame.**  Design row `j` holds the features
+  of raw frame `j` and the excitation of raw frame `j + delaySteps`, and it is
+  grouped by `state(j + delaySteps)`.  This matches the SCONE reference
+  controller, which evaluates its `ConditionalController`s at the time the
+  excitation is produced while reading sensors from `delaySteps` earlier:
+  `excitation(j+d) = f_group(state(j+d))(features(j))`.  The online controller
+  uses the same convention, so the fitted model and the deployed one agree.
+- **Fully censored (muscle, phase) cells are short-circuited.**  When every
+  sample of a cell sits at or below the floor `c`, no observation carries
+  information about the latent excitation and the exact solution is `beta = 0`,
+  `bias = c`, which makes the clipped prediction identically `c`.
 
 `build_lasso_dataset.m` reconstructs `fiber_length_norm` / `mtu_force_norm`
 with `human0918.osim` (the predictive model, NOT the trial's `*_simbody.osim`),
@@ -210,30 +232,37 @@ if it is missing the interface errors instead of reconstructing it.  See
 [`docs/MOCOINVERSE_LASSO_INTERFACE.md`](docs/MOCOINVERSE_LASSO_INTERFACE.md) and
 [`docs/MOCOINVERSE_TO_LASSO_WORKFLOW.md`](docs/MOCOINVERSE_TO_LASSO_WORKFLOW.md).
 
-### 7. 可选：多随机种子一致性结构辨识（stability selection）
+### 7. Optional: multi-seed consensus structure identification (stability selection)
 
 ```matlab
 identify_lasso_stability('experiments/SQR_walking')                 % majority consensus
 identify_lasso_stability('experiments/SQR_walking', struct('variant','kneerule'))
 ```
 
-同一份实验数据、同一套辨识程序（超参不变），用 `nSeeds`（默认 20）个随机
-种子对**步态片段 (run)** 做有放回重采样，各跑一次 adaptive LASSO，得到
-K 个 26×9 的 0-1 结构。按逐条目入选频率 π 做**多数投票**得到共识 mask——
-"20 个种子里 13 个收敛到同一框架就选它"正是 π ≥ 0.5 的特例（13/20 > 0.5，
-每个条目都被多数覆盖）。最后在**全量数据**上冻结 mask、只重新估计系数。
+On the same experimental data and with the same identification program
+(hyper-parameters unchanged), `nSeeds` (default 20) random seeds resample the
+**gait runs** with replacement.  Each seed runs the adaptive LASSO once,
+yielding K 20×9 0-1 structures.  A **majority vote** over the per-entry selection
+frequency π gives the consensus mask — "13 of 20 seeds converge to the same
+framework, so take it" is exactly the π ≥ 0.5 special case (13/20 > 0.5, every
+entry covered by a majority).  Finally the mask is frozen on the **full data**
+and only the coefficients are re-estimated.
 
-- 0-1 图是**硬约束**：`unpack_lasso_reflex_params` 每帧强制 `beta(~mask)=0`，
-  CMA-ES 只能改有值条目的数值；
-- 系数只是 CMA-ES 的 **initial guess**（real2sim gap 交给优化吸收）；
-- 若最大一致簇占比低于 `minDominantFraction`（默认 0.6），说明这份数据
-  没有唯一可辨识的结构，脚本会报警而不是硬选一个。
+- The 0-1 map is a **hard constraint**: `unpack_lasso_reflex_params` forces
+  `beta(~mask)=0` at every frame, so CMA-ES can only change the values of the
+  entries that are present;
+- The coefficients are only CMA-ES's **initial guess** (the real2sim gap is
+  absorbed by the optimisation);
+- If the largest agreement cluster falls below `minDominantFraction`
+  (default 0.6), the data has no uniquely identifiable structure and the script
+  warns instead of forcing a choice.
 
-输出 `<trial>/lasso/lasso_controller_consensus.mat`（可直接作为 demo 的
-`motionData`）与 `<trial>/lasso/lasso_stability_diagnostics.mat`（π、Jaccard、
-聚类、每个种子的 mask……）。`variant='kneerule'` 复现旧 run_kneerule 预设
-（stability 规则 + π≥0.7 + 逐肌肉组 Kneedle），输出文件名带 `_kneerule` 后缀。详见
-[`docs/LASSO_STABILITY_IDENTIFICATION.md`](docs/LASSO_STABILITY_IDENTIFICATION.md)。
+Outputs `<trial>/lasso/lasso_controller_consensus.mat` (usable directly as the
+demo's `motionData`) and `<trial>/lasso/lasso_stability_diagnostics.mat`
+(π, Jaccard, clusters, per-seed masks, …).  `variant='kneerule'` reproduces the
+old run_kneerule preset (stability rule + π ≥ 0.7 + per-muscle-group Kneedle)
+and suffixes the output filenames with `_kneerule`.  See
+[`docs/LASSO_STABILITY_IDENTIFICATION.md`](docs/LASSO_STABILITY_IDENTIFICATION.md).
 
 ---
 
@@ -328,11 +357,13 @@ The optimisation terminates when:
 
 ## Recent Changes (v3.0)
 
-v3.0 把框架重构为**多实验组、实测数据驱动**的管线：每组实验是自包含的
-trial 文件夹（`experiments/<TRIAL>/`），组名由目录名自动派生；LASSO 辨识
-加入 [−5,5] 硬界限与解剖学软先验；每组从自己的第一帧初值出发
-（`initStatePath` 闭环）；入口更名为 `main.m`。完整 v2.0 → v3.0 变更见
-[`CHANGELOG.md`](CHANGELOG.md)。
+v3.0 restructured the framework into a **multi-experiment-group,
+measured-data-driven** pipeline: each group is a self-contained trial folder
+(`experiments/<TRIAL>/`) whose name is derived automatically from the directory
+name; LASSO identification gained hard [−5,5] bounds and an anatomical soft
+prior; each group starts from its own first-frame initial state
+(`initStatePath` closed loop); the entry point was renamed to `main.m`.  The
+complete v2.0 → v3.0 changes are in [`CHANGELOG.md`](CHANGELOG.md).
 
 ## Recent Changes (v2.3)
 
@@ -356,7 +387,7 @@ predictive core.  The core itself is unchanged: `human0918` (18 muscles,
   EMG-informed trajectory less sensitive to the EMG/activation amplitude
   mismatch and provides an explicit, interpretable scaling parameter.
 - **MocoInverse → LASSO interface**: new `.m` pipeline
-  [`moco_inverse_to_lasso_dataset.m`](<Sparse Group LASSO Validation/moco_inverse_to_lasso_dataset.m>)
+  [`moco_inverse_to_lasso_dataset.m`](<pipelines/lasso/build_lasso_dataset.m>)
   converts Moco results + IK + GRF into a SCONE-style LASSO dataset:
   - requires complete excitation and activation for all 18 muscles
     (missing channels raise `MissingExcitation` / `MissingActivation`,
@@ -369,7 +400,7 @@ predictive core.  The core itself is unchanged: `human0918` (18 muscles,
   - writes `moco_lasso_dataset.sto`, `moco_lasso_dataset.mat`, QC figures
     and `sampleWeight` for seam/invalid samples.
 - **New Moco-specific LASSO main**:
-  [`Adaptive_LASSO_MocoInverse.m`](<Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse.m>)
+  [`Adaptive_LASSO_MocoInverse.m`](<pipelines/lasso/identify_lasso_controller.m>)
   fits the per-phase adaptive LASSO with sample weights and Huber IRLS
   (both on the initial OLS and on the post-selection refit), and writes
   `results/lasso_controller_result_moco.mat`.  The old
@@ -390,51 +421,65 @@ predictive core.  The core itself is unchanged: `human0918` (18 muscles,
   and [`docs/MOCOINVERSE_LASSO_INTERFACE.md`](docs/MOCOINVERSE_LASSO_INTERFACE.md)
   for the end-to-end workflow, parameter tables and troubleshooting.
 
-## Recent Changes (v2.4) — 多随机种子一致性结构辨识
+## Recent Changes (v2.4) — multi-seed consensus structure identification
 
-v2.4 在 LASSO 前端增加稳定性选择（stability selection），解决“0-1 结构到底
-可不可信”的问题。核心（`human0918`、26-feature grouped controller、
-IPOP-CMA-ES、checkpoint/resume）不变。
+v2.4 adds stability selection to the LASSO front end, addressing the question
+of whether the 0-1 structure is trustworthy at all.  The core (`human0918`,
+26-feature grouped controller, IPOP-CMA-ES, checkpoint/resume) is unchanged.
 
-- **新功能**：[`Adaptive_LASSO_MocoInverse_Stability.m`](<Sparse Group LASSO Validation/Adaptive_LASSO_MocoInverse_Stability.m>)
-  用 `nSeeds` 个随机种子对步态片段做 run-level bootstrap 重采样，各跑一次
-  同一套 adaptive LASSO，按逐条目入选频率 π 做多数投票得到共识 0-1 结构，
-  再在全量数据上冻结 mask 重拟合系数。输出
-  `results/lasso_controller_result_moco_consensus.mat`。
-- **稀疏度分析**：[`analyze_lasso_sparsity.m`](<Sparse Group LASSO Validation/analyze_lasso_sparsity.m>)
-  量化“多一个非零条目换来多少误差”（lambda path 边际收益 + π 阈值扫描 +
-  `tolSelect` 扫描），并用 Kneedle 判据给出膝点：**λ path 膝点 = 2–3 项/肌肉**，
-  **π 阈值膝点 = 175 参数（π≥0.70）**。结论：π≥0.7 的 stability 选择给出
-  **175** 个参数（比 majority 的 247 少 29%，留出 RMSE +8.5%），见
-  `results/lasso_sparsity_tradeoff.png` 与
-  `results/lasso_controller_result_moco_consensus_pi70.mat`。
-- **拟合效果可视化**：[`plot_lasso_fit_quality.m`](<Sparse Group LASSO Validation/plot_lasso_fit_quality.m>)
-  画出右腿 9 块肌肉的实测 vs 预测 excitation（全程 30 s、3 s 放大、逐肌肉 RMSE 柱状），
-  175 与 247 参数的预测曲线肉眼几乎重合。另有
-  [`plot_controller_fit_quality.m`](<Sparse Group LASSO Validation/plot_controller_fit_quality.m>)：
-  直接读取**任意** controller `.mat`（不需要 diagnostics 文件）重建预测并出同样三张图。
-- **重采样对照**：[`compare_bootstrap_resampling.m`](<Sparse Group LASSO Validation/compare_bootstrap_resampling.m>)
-  证明 i.i.d. 重采样会把稳定性系统性夸大（Jaccard 0.67/0.75 vs run-level 0.53/0.59），
-  但不改变 nnz。
-- **重构**：`fit_adaptive_lasso_phase_model.m` 拆成
-  [`load_lasso_design_matrices.m`](<Sparse Group LASSO Validation/load_lasso_design_matrices.m>)
-  + [`fit_adaptive_lasso_core.m`](<Sparse Group LASSO Validation/fit_adaptive_lasso_core.m>)，
-  原函数保留为薄 wrapper（签名、默认值、输出字段全部不变）。等价性由
-  [`tests/check_lasso_refactor_equivalence.m`](tests/check_lasso_refactor_equivalence.m)
-  用重构前基线逐项验证（容差 1e-12）。
-- **`sgl_fit.m`**：每次求解的 summary 打印改为受 `opts.verbose` 控制
-  （K×60 lambda 的集合运行不再刷屏；数值完全不变）。
-- **测试**：[`tests/test_lasso_stability_identification.m`](tests/test_lasso_stability_identification.m)
-  覆盖“13/20 就选它”的多数投票性质、π=0.5 tie-break、bootstrap 可复现性、
-  合成数据的端到端结构不变量与 loader round-trip。
-- **文档**：[`docs/LASSO_STABILITY_IDENTIFICATION.md`](docs/LASSO_STABILITY_IDENTIFICATION.md)
-  （参考手册）、
+- **New capability**:
+  [`Adaptive_LASSO_MocoInverse_Stability.m`](<pipelines/lasso/identify_lasso_stability.m>)
+  uses `nSeeds` random seeds to run-level bootstrap the gait runs; each seed
+  runs the same adaptive LASSO once, a majority vote over the per-entry
+  selection frequency π gives the consensus 0-1 structure, and the mask is
+  then frozen on the full data to re-estimate the coefficients.  Output:
+  `results/lasso_controller_result_moco_consensus.mat`.
+- **Sparsity analysis**:
+  [`analyze_lasso_sparsity.m`](<pipelines/lasso/analyze_lasso_sparsity.m>)
+  quantifies "how much error does one more non-zero entry buy" (lambda-path
+  marginal return + π-threshold sweep + `tolSelect` sweep) and locates the knee
+  with the Kneedle criterion: **λ-path knee = 2–3 entries/muscle**, **π-threshold
+  knee = 175 parameters (π ≥ 0.70)**.  Conclusion: stability selection at π ≥ 0.7
+  gives **175** parameters (29 % fewer than the 247 of majority voting, leaving
+  RMSE +8.5 %), see `results/lasso_sparsity_tradeoff.png` and
+  `results/lasso_controller_result_moco_consensus_pi70.mat`.
+- **Fit-quality visualisation**:
+  [`plot_lasso_fit_quality.m`](<pipelines/lasso/plot_lasso_fit_quality.m>)
+  plots measured vs predicted excitation for the 9 right-leg muscles (full 30 s,
+  3 s zoom, per-muscle RMSE bars); the 175- and 247-parameter prediction curves
+  are visually almost indistinguishable.  There is also
+  [`plot_controller_fit_quality.m`](<pipelines/lasso/plot_controller_fit_quality.m>),
+  which reads **any** controller `.mat` directly (no diagnostics file needed) and
+  rebuilds the same three figures.
+- **Resampling comparison**:
+  [`compare_bootstrap_resampling.m`](<pipelines/lasso/compare_bootstrap_resampling.m>)
+  shows that i.i.d. resampling systematically inflates stability (Jaccard
+  0.67/0.75 vs run-level 0.53/0.59) without changing nnz.
+- **Refactor**: `fit_adaptive_lasso_phase_model.m` was split into
+  [`load_lasso_design_matrices.m`](<pipelines/lasso/load_lasso_design_matrices.m>)
+  + [`fit_adaptive_lasso_core.m`](<pipelines/lasso/fit_adaptive_lasso_core.m>),
+  with the original kept as a thin wrapper (signature, defaults and output
+  fields all unchanged).  Equivalence is verified item by item against a
+  pre-refactor baseline (tolerance 1e-12) by
+  [`tests/check_lasso_refactor_equivalence.m`](tests/check_lasso_refactor_equivalence.m).
+- **`sgl_fit.m`**: the per-solve summary print is now gated by `opts.verbose`
+  (the K×60-lambda ensemble runs no longer flood the console; the numbers are
+  completely unchanged).
+- **Tests**: [`tests/test_lasso_stability_identification.m`](tests/test_lasso_stability_identification.m)
+  covers the "13/20 so take it" majority-vote property, the π = 0.5 tie-break,
+  bootstrap reproducibility, end-to-end structural invariants on synthetic
+  data, and the loader round-trip.
+- **Documentation**:
+  [`docs/LASSO_STABILITY_IDENTIFICATION.md`](docs/LASSO_STABILITY_IDENTIFICATION.md)
+  (reference manual),
   [`docs/STABILITY_IDENTIFICATION_EXPLAINED.md`](docs/STABILITY_IDENTIFICATION_EXPLAINED.md)
-  （从零讲起：词汇、手算例子、每一步的输入输出、参数手册、FAQ），
+  (from scratch: vocabulary, worked example, per-step inputs/outputs, parameter
+  handbook, FAQ),
   [`docs/LASSO_SPARSITY_ANALYSIS_ARCHIVE.md`](docs/LASSO_SPARSITY_ANALYSIS_ARCHIVE.md)
-  （论文素材：稀疏度曲线、膝点、与 Meunier 1993 的关系），
+  (paper material: sparsity curves, knees, relation to Meunier 1993),
   [`docs/REFLEX_CONTROLLER_INTERPRETATION.md`](docs/REFLEX_CONTROLLER_INTERPRETATION.md)
-  （`y = Xβ + b` 的生理学解释：反馈通道 + CPG + 相位调制）。
+  (physiological reading of `y = Xβ + b`: feedback channels + CPG + phase
+  modulation).
 
 ## Planned Extensions
 

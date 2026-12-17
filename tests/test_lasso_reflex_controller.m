@@ -16,7 +16,7 @@ try
     %% ---- build synthetic LASSO struct (legacy per-phase format) ----
     rng(2026, 'threefry');
     nPhases = 5;
-    nFeatures = 26;
+    nFeatures = 20;
     nMusclesPerSide = 9;
 
     lasso = struct();
@@ -30,8 +30,8 @@ try
     origBias = cell(nPhases, 1);
     for p = 1:nPhases
         % random sparse mask (~30% non-zero)
-        lasso.mask{p} = rand(26, 9) > 0.7;
-        betaMat = zeros(26, 9);
+        lasso.mask{p} = rand(20, 9) > 0.7;
+        betaMat = zeros(20, 9);
         betaMat(lasso.mask{p}) = randn(nnz(lasso.mask{p}), 1);
         lasso.beta{p} = betaMat;
         lasso.bias{p} = randn(1, 9);
@@ -130,8 +130,8 @@ try
     groupOrigMask = cell(nGroups, 1);
 
     for g = 1:nGroups
-        maskG = rand(26, 9) > 0.7;
-        betaG = zeros(26, 9);
+        maskG = rand(20, 9) > 0.7;
+        betaG = zeros(20, 9);
         betaG(maskG) = randn(nnz(maskG), 1);
         biasG = randn(1, 9);
 
@@ -264,7 +264,7 @@ try
     %% ---- Test 8: hard box bounds in the LASSO solver ----
     fprintf('Test 8: bounded LASSO solve ... ');
     rng(88, 'threefry');
-    X = randn(200, 26);
+    X = randn(200, 20);
     y = 50 + 8 * X(:, 1) - 6 * X(:, 2);
     boundedOpts = struct('verbose', false, 'maxIter', 10000, ...
         'tol', 1e-10, 'L0', 10, 'betaLower', -2, 'betaUpper', 2, ...

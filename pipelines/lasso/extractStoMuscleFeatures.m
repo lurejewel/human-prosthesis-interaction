@@ -73,16 +73,13 @@ if isempty(forceLabels)
     error('No mtu_force_norm features found for side %s.', side);
 end
 
-hipLabel = pickExistingLabel(labels, {['hip_flexion_', side], 'hip_flexion', 'hip_flexion_x'}, 'hip angle');
-kneeLabel = pickExistingLabel(labels, {['knee_extension_', side], ['knee_angle_', side], 'knee_angle', 'knee_angle_x'}, 'knee angle');
-ankleLabel = pickExistingLabel(labels, {['ankle_dorsiflexion_', side], ['ankle_dorsiflexion_', side], 'ankle_dorsiflexion', 'ankle_angle_x'}, 'ankle angle');
-hipULabel = pickExistingLabel(labels, {['hip_flexion_', side, '_u']}, 'hip angle velocity');
-kneeULabel = pickExistingLabel(labels, {['knee_extension_', side, '_u'], ['knee_angle_', side, '_u']}, 'knee angle velocity');
-ankleULabel = pickExistingLabel(labels, {['ankle_dorsiflexion_', side, '_u']}, 'ankle angle velocity');
+% Hip / knee / ankle angles and velocities are deliberately NOT features: the
+% SCONE teacher controller (H0918RS2v3.scone) has no DofReflex on those DOFs,
+% only on pelvis_tilt.  Feature count is therefore 9 + 9 + 2 = 20.
 pelvisLabel = pickExistingLabel(labels, {'pelvis_tilt'}, 'pelvis tilt');
 pelvisULabel = pickExistingLabel(labels, {'pelvis_tilt_u'}, 'pelvis tilt velocity');
 
-featureLabels = [fiberLabels, forceLabels, {pelvisLabel, pelvisULabel, hipLabel, hipULabel, kneeLabel, kneeULabel, ankleLabel, ankleULabel}];
+featureLabels = [fiberLabels, forceLabels, {pelvisLabel, pelvisULabel}];
 numFeatures = numel(featureLabels);
 
 featureMatrix = zeros(numRows, numFeatures);

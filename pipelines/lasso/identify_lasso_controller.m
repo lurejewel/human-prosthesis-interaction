@@ -109,7 +109,7 @@ ds = S.ds;
 nMuscles = numel(ds.muscleNames);
 assert(mod(nMuscles, 2) == 0, 'Expected right/left muscle pairs.');
 nMusclesPerSide = nMuscles / 2;
-nFeatures = 2 * nMusclesPerSide + 8;
+nFeatures = 2 * nMusclesPerSide + 2;
 Q = 2 * ones(nFeatures, nMusclesPerSide);
 jointsFirst = 2 * nMusclesPerSide + 1;
 for m = 1:nMusclesPerSide
@@ -124,9 +124,9 @@ kneeMuscles = find(ismember(muscleNames, ...
 ankleMuscles = find(ismember(muscleNames, {'gastroc_r', 'soleus_r', 'tib_ant_r'}));
 assert(numel(hipMuscles) == 4 && numel(kneeMuscles) == 5 && ...
     numel(ankleMuscles) == 3, 'Muscle names do not match the anatomical prior.');
-Q(jointsFirst+(0:3), hipMuscles) = 2;   % pelvis and hip
-Q(jointsFirst+(4:5), kneeMuscles) = 2;  % knee
-Q(jointsFirst+(6:7), ankleMuscles) = 2; % ankle
+% 只有 pelvis_tilt / pelvis_tilt_u 两行关节特征（jointsFirst:end）。髋/膝/踝角度
+% 与角速度已从特征集移除，knee / ankle 肌肉因此没有专属行可放宽。
+Q(jointsFirst:end, hipMuscles) = 2;   % pelvis tilt & velocity
 options.penaltyMatrix = Q;
 
 options.sampleWeight = ds.sampleWeight(:);
@@ -139,7 +139,7 @@ fprintf('[input] target  : %s\n', ds.qc.cleaning.targetSource);
 fprintf('[input] valid   : %d / %d samples (%.1f %%)\n', ...
     nnz(ds.validMask), numel(ds.validMask), 100 * mean(ds.validMask));
 fprintf('[input] model   : %s\n', ds.meta.modelFile);
-fprintf('[prior] Q       : self length/force = 1; other allowed feedback = 2; non-associated joint = 10\n');
+fprintf('[prior] Q       : self length/force = 1; other muscle feedback = 2; pelvis = 2 for hip muscles, 10 otherwise\n');
 
 %% ---- fit ---------------------------------------------------------------
 [fit, lasso] = fit_adaptive_lasso_phase_model(datasetSto, options);

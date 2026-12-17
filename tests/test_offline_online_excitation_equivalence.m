@@ -24,7 +24,7 @@ function ok = test_offline_online_excitation_equivalence(trialDir, opts)
 %
 %   原始数据只读一份 .sto（read_sto_mot_table，纯 MATLAB），两侧共用同一物理
 %   状态，避免 .mat 与 .sto 版本不一致造成的伪差异。在线侧不复制任何特征公式：
-%   26 维特征由真实的 extract_lasso_reflex_features 产生，excitation 由真实的
+%   20 维特征由真实的 extract_lasso_reflex_features 产生，excitation 由真实的
 %   cal_muscle_excitation 产生；参考行按列名独立装配，用来同时校验在线的硬编码
 %   肌肉下标和离线的 .sto 列顺序。
 %
@@ -46,9 +46,17 @@ function ok = test_offline_online_excitation_equivalence(trialDir, opts)
 %
 %   相位分组
 %   --------
-%   离线 load_lasso_design_matrices 按 feature 帧（设计行 j = 原始帧 j）分组，
-%   与在线 cal_muscle_excitation 读 dy.phase.r(frameIndex) 一致；检查 11 逐帧
-%   验证 D.phaseMask 符合该规则。
+%   离线 load_lasso_design_matrices 按 target 帧分组（设计行 j 归入
+%   state(j+delaySteps)），与生成 UN.sto 的 SCONE 参考控制器一致——它的
+%   ConditionalController 在产生 excitation 的时刻求值，读的是 delaySteps
+%   之前的传感器：excitation(j+d) = f_group(state(j+d))(features(j))。
+%   检查 11 逐帧验证 D.phaseMask 符合该规则。
+%
+%   在线 cal_muscle_excitation 已对齐到同一口径：它用 dy.phase.r(frameIndex)
+%   （excitation 时刻的相位）乘上 delay 帧之前的特征，
+%   excitation(k) = f_group(state(k))(features(k-delay))。
+%   因此检查 7/8/9 直接拿 pipeline 实际分组（D.phaseMask）与在线输出相比，
+%   不再是"两侧强制同一相位"的受控比对。
 %
 %   opts
 %   ----
@@ -56,6 +64,7 @@ function ok = test_offline_online_excitation_equivalence(trialDir, opts)
 %   segmentFrames 段长度（默认 400 帧 = 4 s @100 Hz；Inf = 全程扫完）
 %   projName      在线模型名（默认 human0918）
 %   tol           精确比较容差（默认 1e-12）
+%   datasetFile / controllerFile  显式覆盖默认的 <trialDir>/lasso/ 路径
 %
 %   需要 MATLAB + OpenSim MATLAB API（load_lasso_design_matrices 读 .sto，
 %   read_muscle_static_prop 读 .osim）。不修改任何现有代码或数据。
@@ -80,6 +89,13 @@ addpath(fullfile(repoRoot, 'functions', 'core'), ...
 lassoDir = fullfile(trialDir, 'lasso');
 stoFile  = fullfile(lassoDir, 'moco_lasso_dataset.sto');
 ctrlFile = fullfile(lassoDir, 'lasso_controller.mat');
+% 显式覆盖：用于非试验布局的数据（例如 teacher 的 UN.sto + 自己的控制器）
+if isfield(opts, 'datasetFile') && ~isempty(opts.datasetFile)
+    stoFile = opts.datasetFile;
+end
+if isfield(opts, 'controllerFile') && ~isempty(opts.controllerFile)
+    ctrlFile = opts.controllerFile;
+end
 if ~isfile(stoFile) || ~isfile(ctrlFile)
     error('test_offline_online:missingInputs', ...
         '需要 %s 与 %s（先跑 run_lasso_pipeline）。', stoFile, ctrlFile);
@@ -138,9 +154,10 @@ end
 rawIdx = rFirst:rLast;
 nF = numel(rawIdx);
 fprintf('比较段：原始帧 %d..%d（%d 帧，在线帧 %d..%d，t = %.2f..%.2f s）\n\n', ...
-    rFirst, rLast, nF, rFirst+1, rLast+1, T.time(rFirst), T.time(rLast));
+    rFirst, rLast, nF, rFirst + delaySteps + 1, rLast + delaySteps + 1, ...
+    T.time(rFirst), T.time(rLast));
 
-Z = zeros(nF, 26); Z9 = zeros(nF, 9);
+Z = zeros(nF, 20); Z9 = zeros(nF, 9);
 A = struct('featOnR', Z, 'featOnL', Z, 'featOffR', Z, 'featRefR', Z, 'featRefL', Z, ...
     'latOnR', Z9, 'latOnL', Z9, 'latOffR', Z9, 'latOffL', Z9, ...
     'excOnR', Z9, 'excOnL', Z9, ...
@@ -151,17 +168,21 @@ A = struct('featOnR', Z, 'featOnL', Z, 'featOffR', Z, 'featRefR', Z, 'featRefL',
 
 for i = 1:nF
     r = rawIdx(i);
-    k = r + 1;              % 在线帧（见头部帧对齐说明）
     j = r;                  % 离线设计矩阵行
+    % 在线帧：excitation(j+d) 用 features(j) + phase(j+d)
+    % ModelInfo 把原始帧 r 装在在线帧 r+1，故 k = j + delaySteps + 1
+    k = r + delaySteps + 1;
+    kFeat = k - delaySteps;
 
-    A.featRefR(i,:) = reference_row(T, col, r, rightNames, 'r');
-    A.featRefL(i,:) = reference_row(T, col, r, leftNames,  'l');
+    A.featRefR(i,:) = reference_row(T, col, r, rightNames);
+    A.featRefL(i,:) = reference_row(T, col, r, leftNames);
     A.featOffR(i,:) = D.X(j, :);
-    A.featOnR(i,:)  = extract_lasso_reflex_features(modelInfo, 'right', k);
-    A.featOnL(i,:)  = extract_lasso_reflex_features(modelInfo, 'left',  k);
+    A.featOnR(i,:)  = extract_lasso_reflex_features(modelInfo, 'right', kFeat);
+    A.featOnL(i,:)  = extract_lasso_reflex_features(modelInfo, 'left',  kFeat);
 
-    sR = T.data(r, col('leg1_r.state'));
-    sL = T.data(r, col('leg0_l.state'));
+    rT = min(r + delaySteps, nT);
+    sR = T.data(rT, col('leg1_r.state'));
+    sL = T.data(rT, col('leg0_l.state'));
     A.stateR(i) = sR; A.stateL(i) = sL;
     pR = find(reflexTemplate.phaseIds == sR, 1);
     pL = find(reflexTemplate.phaseIds == sL, 1);
@@ -170,13 +191,12 @@ for i = 1:nF
     end
     A.gOnR(i) = reflexTemplate.groupOfPhase(pR);
     A.gOnL(i) = reflexTemplate.groupOfPhase(pL);
-    % extractStoMuscleFeatures.m:63 —— stance = state 0/1，swing = 2/3/4
-    A.gOffR(i) = 1 + double(sR > 1);
+    % 离线侧必须用 pipeline 实际采用的分组（D.phaseMask），而不是本脚本重算的
+    % 规则，否则比的是反事实。左腿离线没有拟合，按同一条 target 帧规则镜像。
+    A.gOffR(i) = 1 + double(D.phaseMask.swing(j));
     A.gOffL(i) = 1 + double(sL > 1);
-    % 若按 target 帧分组会得到的 group（仅用于量化本次对齐修正的影响）
-    rT = min(r + delaySteps, nT);
-    A.gDesR(i) = 1 + double(T.data(rT, col('leg1_r.state')) > 1);
-    A.gDesL(i) = 1 + double(T.data(rT, col('leg0_l.state')) > 1);
+    A.gDesR(i) = 1 + double(sR > 1);
+    A.gDesL(i) = 1 + double(sL > 1);
 
     A.latOnR(i,:) = A.featOnR(i,:) * reflexParams.beta{pR} + reflexParams.bias{pR};
     A.latOnL(i,:) = A.featOnL(i,:) * reflexParams.beta{pL} + reflexParams.bias{pL};
@@ -204,14 +224,14 @@ fprintf('容差：精确 %.1e；.sto 量化 %.1e；latent/excitation %.1e（max 
 %% ---- 5. 结构性检查 -------------------------------------------------------
 R = struct('id', {}, 'name', {}, 'pass', {}, 'detail', {});
 
-% -- 检查 1：肌肉顺序 + 26 特征名顺序
+% -- 检查 1：肌肉顺序 + 20 特征名顺序
 onlineNames = feature_names_expected(musNames);
 dsgNames = D.featureNames(:)';
 ctlNames = lasso.featureNames(:)';
 musOrderOK = isequal(musNames(1:9), rightNames) && isequal(musNames(10:18), leftNames) ...
     && isequal(rightNames, D.muscleNames(:)') && isequal(rightNames, lasso.muscleNames(:)');
 featNameOK = isequal(onlineNames, dsgNames) && isequal(onlineNames, ctlNames);
-R = add(R, 1, '肌肉顺序 / 26 特征名顺序', musOrderOK && featNameOK, ...
+R = add(R, 1, '肌肉顺序 / 20 特征名顺序', musOrderOK && featNameOK, ...
     sprintf('model 1:9 == 右腿 == D.muscleNames == lasso.muscleNames: %d; 特征名三方一致: %d', ...
     musOrderOK, featNameOK));
 if ~musOrderOK
@@ -262,12 +282,12 @@ R = add(R, 3, 'mask 打包/解包 round-trip', rtOK, strjoin(rtDetail, '; '));
 R = add(R, 4, '离线设计矩阵行对齐 (D.X == 原始帧 r)', dOff <= stoTol, ...
     sprintf('maxdiff = %.3e (帧 %d, 特征 %d %s)', dOff, rawIdx(iOff), fOff, onlineNames{fOff}));
 
-% -- 检查 5/6：在线 26 特征（右 / 左）
+% -- 检查 5/6：在线 20 特征（右 / 左）
 [dOnR, iOnR, fOnR] = maxdiff(A.featOnR, A.featRefR);
 [dOnL, iOnL, fOnL] = maxdiff(A.featOnL, A.featRefL);
-R = add(R, 5, '右腿 26 特征 (在线 == 参考)', dOnR <= exact, ...
+R = add(R, 5, '右腿 20 特征 (在线 == 参考)', dOnR <= exact, ...
     sprintf('maxdiff = %.3e (帧 %d, 特征 %d %s)', dOnR, rawIdx(iOnR), fOnR, onlineNames{fOnR}));
-R = add(R, 6, '左腿 26 特征 (在线 == 参考)', dOnL <= exact, ...
+R = add(R, 6, '左腿 20 特征 (在线 == 参考)', dOnL <= exact, ...
     sprintf('maxdiff = %.3e (帧 %d, 特征 %d %s)', dOnL, rawIdx(iOnL), fOnL, ...
     strrep(onlineNames{fOnL}, '_r', '_l')));
 
@@ -296,19 +316,20 @@ R = add(R, 9, '限幅后 excitation（统一限幅语义 [c,1]）', dExcR <= lat
 R = add(R, 10, '在线内部一致性 clip(A*beta+b,[c,1])', max(dIntR, dIntL) <= exact, ...
     sprintf('右 %.3e, 左 %.3e', dIntR, dIntL));
 
-% -- 检查 11：离线相位分组按 feature 帧，与在线一致
+% -- 检查 11：离线相位分组按 target 帧（与 SCONE 参考控制器一致）
 gFromD = ones(nF, 1);
 gFromD(D.phaseMask.swing(rawIdx)) = 2;
-nPhaseBad = nnz(gFromD ~= A.gOnR);
+nPhaseBad = nnz(gFromD ~= A.gDesR);
 if nPhaseBad > 0
-    e = find(gFromD ~= A.gOnR, 1);
-    phaseDetail = sprintf('%d/%d 帧不一致，例：帧 %d stateR=%d 在线 g%d 离线 g%d', ...
-        nPhaseBad, nF, rawIdx(e), A.stateR(e), A.gOnR(e), gFromD(e));
+    e = find(gFromD ~= A.gDesR, 1);
+    phaseDetail = sprintf('%d/%d 帧不符合 target 帧规则，例：帧 %d stateR(r)=%d stateR(r+%d)=%d -> D.phaseMask g%d, 期望 g%d', ...
+        nPhaseBad, nF, rawIdx(e), A.stateR(e), delaySteps, ...
+        T.data(min(rawIdx(e)+delaySteps, nT), col('leg1_r.state')), gFromD(e), A.gDesR(e));
 else
-    phaseDetail = sprintf('%d 帧全部一致（stance %d / swing %d）', ...
-        nF, nnz(A.gOnR == 1), nnz(A.gOnR == 2));
+    phaseDetail = sprintf('%d 帧全部符合 target 帧规则（stance %d / swing %d）', ...
+        nF, nnz(A.gDesR == 1), nnz(A.gDesR == 2));
 end
-R = add(R, 11, '离线相位分组按 feature 帧（与在线一致）', nPhaseBad == 0, phaseDetail);
+R = add(R, 11, '离线相位分组按 target 帧（与 teacher 一致）', nPhaseBad == 0, phaseDetail);
 
 %% ---- 6. 剩余限幅上限差异 + 覆盖度（INFO） --------------------------------
 natOffR = max(A.latOffR, cFloor);   % 离线原生：只有下限，不设上限
@@ -334,9 +355,10 @@ fprintf('       左腿 latent>1 %d 处（涉及 %d/%d 帧），最大差 %.4f\n'
     nnz(satL), nnz(any(satL, 2)), nF, max(dNatL(:)));
 fprintf('       无法用上限饱和解释的差异：%d 处%s\n', nUnexp, ...
     merge_if(nUnexp > 0, '  <-- 需要排查', ''));
-fprintf('[INFO] 相位分组已按 feature 帧对齐；若仍按 target 帧 r+%d 分组，\n', delaySteps);
-fprintf('       右腿 %d/%d 帧、左腿 %d/%d 帧会选到不同 group\n', ...
+fprintf('[INFO] 离线按 target 帧 r+%d 分组（与 teacher 一致），在线按 feature 帧 r 分组；\n', delaySteps);
+fprintf('       两者在相位边界差一帧：右腿 %d/%d 帧、左腿 %d/%d 帧会选到不同 group\n', ...
     nOldPhaseR, nF, nOldPhaseL, nF);
+fprintf('       这是 student 与 teacher 的真实结构差异，不是辨识错误。\n');
 fprintf('\n');
 
 %% ---- 7. 失败诊断 ---------------------------------------------------------
@@ -355,7 +377,7 @@ for i = 1:numel(R)
 end
 ok = isempty(fails);
 if ok
-    fprintf('\n结论：PASS —— %d 帧内两条路径实现同一个线性模型（26 特征、9 肌肉 X*beta+b、\n', nF);
+    fprintf('\n结论：PASS —— %d 帧内两条路径实现同一个线性模型（20 特征、9 肌肉 X*beta+b、\n', nF);
     fprintf('      限幅后 excitation 一致），且相位分组口径一致。剩余 INFO 只有离线\n');
     fprintf('      不设上限饱和这一项，仅影响 latent>1 的样本。\n');
 else
@@ -393,36 +415,26 @@ v = T.data(:, col(name));
 end
 
 % ------------------------------------------------------------------------
-function A = reference_row(T, col, r, sideMuscleNames, suffix)
-% 按列名独立装配 1x26 参考行：同侧 9 肌肉（模型顺序）的 lCEN、fATN，
-% 再加 pelvis_tilt / hip / knee / ankle 的角度与角速度。
+function A = reference_row(T, col, r, sideMuscleNames)
+% 按列名独立装配 1x20 参考行：同侧 9 肌肉（模型顺序）的 lCEN、fATN，
+% 再加 pelvis_tilt 的角度与角速度。髋/膝/踝已不在特征集内。
 n = numel(sideMuscleNames);
 lc = zeros(1, n); fa = zeros(1, n);
 for m = 1:n
     lc(m) = T.data(r, col([sideMuscleNames{m} '.fiber_length_norm']));
     fa(m) = T.data(r, col([sideMuscleNames{m} '.mtu_force_norm']));
 end
-jointBase = {'pelvis_tilt', ['hip_flexion_' suffix], ...
-             ['knee_extension_' suffix], ['ankle_dorsiflexion_' suffix]};
-kin = zeros(1, 8);
-for b = 1:4
-    kin(2*b-1) = T.data(r, col(jointBase{b}));
-    kin(2*b)   = T.data(r, col([jointBase{b} '_u']));
-end
-A = [lc, fa, kin];
+A = [lc, fa, T.data(r, col('pelvis_tilt')), T.data(r, col('pelvis_tilt_u'))];
 end
 
 % ------------------------------------------------------------------------
 function names = feature_names_expected(musNames)
-names = cell(26, 1);
+names = cell(20, 1);
 for m = 1:9
     names{m}     = [musNames{m} '.fiber_length_norm'];
     names{9 + m} = [musNames{m} '.mtu_force_norm'];
 end
-names(19:26) = {'pelvis_tilt','pelvis_tilt_u', ...
-                'hip_flexion_r','hip_flexion_r_u', ...
-                'knee_extension_r','knee_extension_r_u', ...
-                'ankle_dorsiflexion_r','ankle_dorsiflexion_r_u'};
+names(19:20) = {'pelvis_tilt','pelvis_tilt_u'};
 names = names(:)';
 end
 
@@ -497,7 +509,7 @@ if has(4) || has(5) || has(6)
     fprintf('[特征顺序] 逐特征 maxdiff（在线 vs 参考 / 离线 vs 参考）\n');
     dOn = max(abs(A.featOnR - A.featRefR), [], 1);
     dOff = max(abs(A.featOffR - A.featRefR), [], 1);
-    for f = 1:26
+    for f = 1:20
         if dOn(f) > 1e-12 || dOff(f) > stoTol
             fprintf('  %2d %-34s 在线 %.3e  离线 %.3e\n', f, onlineNames{f}, dOn(f), dOff(f));
         end
@@ -527,8 +539,8 @@ end
 
 % -- 左右腿符号：关节块逐特征检验取反是否能消除差异
 if has(6) || has(8)
-    fprintf('[左右腿符号] 左腿关节块（特征 19-26）取反假设\n');
-    for f = 19:26
+    fprintf('[左右腿符号] 左腿骨盆块（特征 19-20）取反假设\n');
+    for f = 19:20
         d0 = max(abs(A.featOnL(:, f) - A.featRefL(:, f)));
         d1 = max(abs(-A.featOnL(:, f) - A.featRefL(:, f)));
         if d0 > 1e-12
@@ -559,10 +571,10 @@ if has(11)
     gD(D.phaseMask.swing(rawIdx)) = 2;
     nFeat = nnz(gD ~= A.gOnR);
     nTarg = nnz(gD ~= A.gDesR);
-    fprintf('[phase->group] D.phaseMask 与 feature 帧规则差 %d 帧，与 target 帧规则差 %d 帧\n', ...
-        nFeat, nTarg);
-    if nTarg == 0 && nFeat > 0
-        fprintf('  -> D.phaseMask 仍按 target 帧分组：load_lasso_design_matrices 的 STEP 2B 还在平移 delaySteps\n');
+    fprintf('[phase->group] D.phaseMask 与 target 帧规则差 %d 帧，与 feature 帧规则差 %d 帧\n', ...
+        nTarg, nFeat);
+    if nFeat == 0 && nTarg > 0
+        fprintf('  -> D.phaseMask 仍按 feature 帧分组：load_lasso_design_matrices 的 STEP 2B 没做 delaySteps 平移\n');
     end
 end
 

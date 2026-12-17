@@ -43,7 +43,7 @@ R = S.R;
 ref = R.fitReference;
 phs = {'stance', 'swing'};
 nMus = numel(ref.muscleNames);
-p = 26;
+p = 20;
 
 mask = cell(1, 2);
 kneeNnz = zeros(2, nMus);

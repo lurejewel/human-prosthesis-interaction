@@ -26,7 +26,7 @@ try
     %% ---- Test 1: 13/20 agreement -> that exact framework ----------------
     fprintf('Test 1: majority vote with 13/20 agreement ... ');
     K = 20;
-    nFeat = 26;
+    nFeat = 20;
     nMus = 9;
     rng(11, 'threefry');
     baseMask = (rand(nFeat, nMus) > 0.75);
@@ -197,17 +197,34 @@ try
     %% ---- Test 6: penalty matrix delays penalized feature selection -------
     fprintf('Test 6: feature-muscle penalty matrix ... ');
     [fitBase, ~] = fit_adaptive_lasso_core(D, fitOpts);
-    Q = 2 * ones(26, 9);
+    Q = 2 * ones(20, 9);
     for m = 1:9
         Q([m, m + 9], m) = 1;
     end
-    Q(19:26, :) = 1e6;
+    Q(19:20, :) = 1e6;
     fitOpts.penaltyMatrix = Q;
     [fitQ, lassoQ] = fit_adaptive_lasso_core(D, fitOpts);
-    basePath = fitBase.LambdaPath.swing{9};
-    priorPath = fitQ.LambdaPath.swing{9};
+    % 合成真值每肌肉每组只随机取 4 行，p 从 26 降到 20 后，muscle 9 swing 可能
+    % 恰好不含骨盆行 —— 那时惩罚无从体现"延迟"。自动挑一个基线确实会选骨盆特征
+    % 的肌肉，而不是硬编码下标。
+    selMus = 0;
+    for m = 1:numel(fitBase.muscleNames)
+        bp = fitBase.LambdaPath.swing{m};
+        if ~isempty(find(cellfun(@(S) any(S >= 19), bp.supportPath), 1))
+            selMus = m;
+            break;
+        end
+    end
+    assert(selMus > 0, ...
+        'No muscle selects a pelvis feature even without penalty; test premise invalid.');
+    basePath = fitBase.LambdaPath.swing{selMus};
+    priorPath = fitQ.LambdaPath.swing{selMus};
     baseFirst = find(cellfun(@(S) any(S >= 19), basePath.supportPath), 1);
     priorFirst = find(cellfun(@(S) any(S >= 19), priorPath.supportPath), 1);
+    % 惩罚足够重时该特征可能整条路径都不被选中 —— 这比"更晚出现"更强，
+    % 记为 +Inf 而不是让 isempty 触发比较错误。
+    if isempty(baseFirst),  baseFirst  = inf; end
+    if isempty(priorFirst), priorFirst = inf; end
     assert(priorFirst > baseFirst, ...
         'The penalty matrix did not delay joint-feature selection (%d -> %d).', ...
         baseFirst, priorFirst);
@@ -225,21 +242,21 @@ end
 end
 
 %% ========================================================================
-% Synthetic design system: 26 features, 9 muscles, plant-like sparse truth,
+% Synthetic design system: 20 features, 9 muscles, plant-like sparse truth,
 % censored at c, with stance/swing runs so the run bootstrap has structure.
 % ========================================================================
 function D = make_synthetic_design(seed)
 rng(seed, 'threefry');
-p = 26;
+p = 20;
 nMus = 9;
 nStance = 500;
 nSwing = 500;
 n = nStance + nSwing;
 
-% features: 18 muscle-ish (lcEN-like positive, fATN-like 0..1) + 8 kinematics
+% features: 18 muscle-ish (lcEN-like positive, fATN-like 0..1) + 2 pelvis kinematics
 lcEN = 0.6 + 0.4 * rand(n, nMus);
 fATN = 0.8 * rand(n, nMus);
-kin = 0.5 * randn(n, 8);
+kin = 0.5 * randn(n, 2);
 X = [lcEN, fATN, kin];
 
 % sparse truth: 4 entries per muscle per group, well separated in magnitude
@@ -290,16 +307,14 @@ D.phaseMask = struct('stance', ismember((1:n).', stanceUse), ...
 D.muscleNames = arrayfun(@(m) sprintf('mus%d_r', m), 1:nMus, 'UniformOutput', false);
 D.featureNames = [arrayfun(@(i) sprintf('f%d_lCEN', i), 1:nMus, 'UniformOutput', false), ...
     arrayfun(@(i) sprintf('m%d_fATN', i), 1:nMus, 'UniformOutput', false), ...
-    {'pelvis_tilt', 'pelvis_tilt_u', 'hip_flexion_r', 'hip_flexion_r_u', ...
-     'knee_extension_r', 'knee_extension_r_u', 'ankle_dorsiflexion_r', ...
-     'ankle_dorsiflexion_r_u'}].';
+    {'pelvis_tilt', 'pelvis_tilt_u'}].';
 D.nSamples = n;
 D.nRawSamples = n;
 D.p = p;
 D.nMus = nMus;
 D.delaySteps = 1;
 D.stoFile = 'synthetic';
-D.trueMask = any(abs(Btrue) > 0, 3);   % 26 x 9 union over both groups
+D.trueMask = any(abs(Btrue) > 0, 3);   % 20 x 9 union over both groups
 end
 
 function delete_if_exists(f)

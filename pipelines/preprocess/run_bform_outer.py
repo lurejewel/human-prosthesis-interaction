@@ -161,10 +161,10 @@ def main(argv=None):
     ap.add_argument("--data-dir", default=os.path.dirname(os.path.abspath(__file__)))
     ap.add_argument("--workers", type=int, default=4)
     ap.add_argument("--chunks", type=int, default=4)
-    ap.add_argument("--mesh", type=float, default=0.002)
+    ap.add_argument("--mesh", type=float, default=0.02)
     ap.add_argument("--segment", type=float, default=2.0)
     ap.add_argument("--overlap", type=float, default=0.5)
-    ap.add_argument("--emg-weight", type=float, default=20.0)
+    ap.add_argument("--emg-weight", type=float, default=10.0)
     ap.add_argument("--tol", type=float, default=1e-4)
     ap.add_argument("--max-iter", type=int, default=5000)
     ap.add_argument("--max-updates", type=int, default=40,
@@ -200,10 +200,17 @@ def main(argv=None):
                     help="path to moco_inverse.py (default: the trial copy)")
     ap.add_argument("--out-dir", default=None,
                     help="output directory (default: <trial>/bform_outputs)")
-    ap.add_argument("--keep-tendon-compliance", action="store_true")
-    ap.add_argument("--keep-passive-forces", action="store_true")
-    ap.add_argument("--implicit-tendon", action="store_true")
-    ap.add_argument("--saturation-penalty-all", action="store_true")
+    ap.add_argument("--rigid-tendon", action="store_true",
+                    help="inner solve uses a rigid tendon (default: compliant)")
+    ap.add_argument("--ignore-passive-forces", action="store_true",
+                    help="inner solve ignores passive fiber forces "
+                         "(default: keeps them)")
+    ap.add_argument("--explicit-tendon", action="store_true",
+                    help="inner solve uses explicit tendon compliance "
+                         "dynamics (default: implicit)")
+    ap.add_argument("--no-saturation-penalty", action="store_true",
+                    help="inner solve without the saturation penalty "
+                         "(default: on, on every muscle)")
     ap.add_argument("--saturation-penalty-exponent", type=float, default=8.0)
     ap.add_argument("--saturation-penalty-weight", type=float, default=10.0)
     args = ap.parse_args(argv)
@@ -284,18 +291,18 @@ def main(argv=None):
                 "--max-iter", str(args.max_iter),
                 "--seg-dir", seg_dir, "--tag", tag,
             ]
-            if args.keep_tendon_compliance:
-                cmd += ["--keep-tendon-compliance"]
-            if args.keep_passive_forces:
-                cmd += ["--keep-passive-forces"]
-            if args.implicit_tendon:
-                cmd += ["--implicit-tendon"]
-            if args.saturation_penalty_all:
-                cmd += ["--saturation-penalty-all",
-                        "--saturation-penalty-exponent",
-                        str(args.saturation_penalty_exponent),
-                        "--saturation-penalty-weight",
-                        str(args.saturation_penalty_weight)]
+            if args.rigid_tendon:
+                cmd += ["--rigid-tendon"]
+            if args.ignore_passive_forces:
+                cmd += ["--ignore-passive-forces"]
+            if args.explicit_tendon:
+                cmd += ["--explicit-tendon"]
+            if args.no_saturation_penalty:
+                cmd += ["--no-saturation-penalty"]
+            cmd += ["--saturation-penalty-exponent",
+                    str(args.saturation_penalty_exponent),
+                    "--saturation-penalty-weight",
+                    str(args.saturation_penalty_weight)]
             if current_guess and not args.no_initial_guess:
                 cmd += ["--emg-initial-guess", current_guess]
             commands.append((tag, chunk_out, cmd))

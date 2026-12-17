@@ -70,11 +70,9 @@ for t = modelInfo.st.simInfo.timeSeries % for every frame
     modelInfo = cal_grf(simCache, modelInfo, state, frameIndex);
     modelInfo = cal_gait_phase(simCache, modelInfo, state, frameIndex);
 
-    % calculate muscle excitations based on muscle states and gait phases
-    modelInfo.dy.muscle.exc(:, frameIndex + modelInfo.st.muscle.delay) = cal_muscle_excitation(modelInfo, frameIndex);
-    if frameIndex <= modelInfo.st.muscle.delay
-        modelInfo.dy.muscle.exc(:, frameIndex) = modelInfo.dy.muscle.exc(:, modelInfo.st.muscle.delay + 1);
-    end
+    % calculate muscle excitations: group from the gait phase at this frame,
+    % features from delay frames earlier (see lasso_excitation)
+    modelInfo.dy.muscle.exc(:, frameIndex) = cal_muscle_excitation(modelInfo, frameIndex);
 
     % assign muscle excitations via cached Constant objects (in-place value update)
     for i = 0 : nMus - 1
