@@ -818,6 +818,10 @@ def parse_args(argv=None):
                         "directory per chunk when running chunks in parallel")
     p.add_argument("--tag", default=None,
                    help="suffix for output file names")
+    p.add_argument("--write-guess", action="store_true",
+                   help="also write moco_inverse_solution<tag>_guess.sto, which "
+                        "keeps the implicit-derivative columns an initial guess "
+                        "needs; the main solution file never contains them")
     return p.parse_args(argv)
 
 
@@ -1219,11 +1223,21 @@ def main(argv=None):
         # files keep the scale-factor parameter columns.
         "num_parameters": "0",
     }
-    sol_cols = [states, ctrls] + ([derivs] if derivs.shape[1] else [])
-    write_stitched_sto(sol_file, template, grid, st_labels + ct_labels + dt_labels,
+    sol_cols = [states, ctrls]
+    write_stitched_sto(sol_file, template, grid, st_labels + ct_labels,
                        np.column_stack(sol_cols), header_override,
                        n_states=len(st_labels), n_controls=len(ct_labels),
-                       n_derivatives=len(dt_labels))
+                       n_derivatives=0)
+    if args.write_guess and dt_labels:
+        # Warm-start file: MocoTrajectory::isCompatible() requires the
+        # implicit-derivative columns, so they are kept here and only here.
+        guess_file = os.path.join(OUT_DIR, f"moco_inverse_solution{tag}_guess.sto")
+        write_stitched_sto(guess_file, template, grid,
+                           st_labels + ct_labels + dt_labels,
+                           np.column_stack([states, ctrls, derivs]), header_override,
+                           n_states=len(st_labels), n_controls=len(ct_labels),
+                           n_derivatives=len(dt_labels))
+        print(f"wrote warm-start guess   -> {guess_file}")
     write_stitched_sto(act_file, template, grid,
                        [st_labels[i] for i in act_idx], states[:, act_idx],
                        header_override={"num_parameters": 0},

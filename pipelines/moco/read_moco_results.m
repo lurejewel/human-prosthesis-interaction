@@ -7,6 +7,12 @@ function S = read_moco_results(varargin)
 %       S = read_moco_results(struct('Tag', 'millard'));      % 读取带 _millard 后缀的一组结果
 %       S = read_moco_results(struct('SaveFigures', true, ...
 %                                    'FigDir', 'outputs/figures'));   % 保存 PNG
+%       S = read_moco_results(struct('SolutionFile', ...
+%           'experiments/SQR_walking/moco_outputs/BFORM_final.sto')); % 任意解文件
+%
+%   SolutionFile 指定解文件（绝对或相对路径）时，其余输入（ik_radians.mot、
+%   semg/、同目录的 *_s_used.csv）都在该文件所在目录里找；SUsedFile 可单独
+%   覆盖 s 文件。默认仍按 <OutputDir>/moco_inverse_solution[_tag].sto 解析。
 %
 %   读取的文件（默认目录 = 本文件同级的 outputs/，即 experiments/moco/outputs/）
 %       moco_inverse_solution[_tag].sto      完整解：状态 + 控制（一行 94 列）
@@ -118,13 +124,32 @@ function S = read_moco_results(varargin)
     else
         opt.RightOnly = logical(opt.RightOnly);
     end
+    if ~isfield(opt, 'SolutionFile') || isempty(opt.SolutionFile)
+        opt.SolutionFile = "";
+    else
+        opt.SolutionFile = string(opt.SolutionFile);
+    end
+    if ~isfield(opt, 'SUsedFile') || isempty(opt.SUsedFile)
+        opt.SUsedFile = "";
+    else
+        opt.SUsedFile = string(opt.SUsedFile);
+    end
     S.rightOnly = opt.RightOnly;
 
     % ---------------------------------------------------------------------
     % 路径
     % ---------------------------------------------------------------------
     thisDir = fileparts(mfilename('fullpath'));
-    if opt.OutputDir == ""
+    solPath = "";
+    if opt.SolutionFile ~= ""
+        % explicit solution file: everything else is looked up next to it
+        solPath = char(opt.SolutionFile);
+        if ~exist(solPath, 'file')
+            error('read_moco_results:noSolution', '未找到解文件: %s', solPath);
+        end
+        outDir = fileparts(solPath);
+        if strcmp(outDir, ''), outDir = pwd; end
+    elseif opt.OutputDir == ""
         outDir = fullfile(thisDir, "outputs");
     else
         outDir = char(opt.OutputDir);
@@ -135,13 +160,27 @@ function S = read_moco_results(varargin)
         suf = "_" + opt.Tag;
     end
 
-    S.files.solution  = fullfile(outDir, sprintf('moco_inverse_solution%s.sto',  suf));
+    if solPath ~= ""
+        S.files.solution = solPath;
+    else
+        S.files.solution = fullfile(outDir, sprintf('moco_inverse_solution%s.sto',  suf));
+    end
     S.files.activations  = fullfile(outDir, sprintf('moco_inverse_activations%s.sto', suf));
     S.files.excitations  = fullfile(outDir, sprintf('moco_inverse_excitations%s.sto', suf));
     S.files.residuals    = fullfile(outDir, sprintf('moco_inverse_residuals%s.csv',  suf));
     S.files.activationReport = fullfile(outDir, sprintf('moco_inverse_activation_report%s.csv', suf));
     S.files.gains        = fullfile(outDir, sprintf('moco_inverse_gains%s.csv', suf));
-    S.files.sUsed        = fullfile(outDir, sprintf('moco_inverse_s_used%s.csv', suf));
+    if opt.SUsedFile ~= ""
+        S.files.sUsed = char(opt.SUsedFile);
+    else
+        S.files.sUsed = fullfile(outDir, sprintf('moco_inverse_s_used%s.csv', suf));
+        if solPath ~= "" && ~isfile(S.files.sUsed)
+            % B-form outer-loop output names it <solution>_s_used.csv
+            [~, solBase, ~] = fileparts(solPath);
+            cand = fullfile(outDir, sprintf('%s_s_used.csv', solBase));
+            if isfile(cand), S.files.sUsed = cand; end
+        end
+    end
     S.files.summary      = fullfile(outDir, sprintf('moco_inverse_summary%s.txt', suf));
 
     if ~exist(S.files.solution, 'file')
@@ -255,7 +294,7 @@ function S = read_moco_results(varargin)
     if isempty(S.coordPlotIdx), S.coordPlotIdx = 1:numel(S.coordNames); end
 
     % 处理后的 sEMG 包络（只有 10 块肌肉有实测；其余为 NaN）
-    [S.semg, S.semgChannels] = loadSemg(fullfile(thisDir, 'outputs', 'semg'), S);
+    [S.semg, S.semgChannels] = loadSemg(fullfile(outDir, 'semg'), S);
 
     % B 形式：moco_inverse_s_used_<tag>.csv（segment,muscle,s）。
     % (e - s u)^2 的等值条件是 u = e/s，所以 control 空间里画 sEMG / s。

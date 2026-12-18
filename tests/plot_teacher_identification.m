@@ -59,8 +59,12 @@ for m = 1:nMus
                 'FontSize', 9, 'Interpreter', 'none');
             continue;
         end
+        % 纵轴用原始 refit RMSE，与 knee_index_path 实际使用的几何一致
+        % （它对两轴做 min-max 归一化后取弦下方最大距离）。
+        % 不再除以 minTrainErrorRefit：那只是正线性缩放，不改变膝点
+        % （已验证 17 条路径 0 条差异），却会把量级放大到 10^4。
         x = path.supportSize(:);
-        y = path.trainErrorRefit(:) / max(path.minTrainErrorRefit, eps);
+        y = path.trainErrorRefit(:);
         ok = isfinite(x) & isfinite(y) & x >= path.minSupport;
         x = x(ok); y = y(ok);
         if numel(x) < 2
@@ -72,13 +76,12 @@ for m = 1:nMus
         plot(ax, xf, yf, '-', 'Color', cols{g}, 'LineWidth', 1.5);
         scatter(ax, x, y, 18, cols{g}, 'filled', 'MarkerFaceAlpha', 0.5);
         k = path.selectedIdx;
-        yk = path.trainErrorRefit(k) / max(path.minTrainErrorRefit, eps);
-        plot(ax, path.supportSize(k), yk, 'p', ...
+        plot(ax, path.supportSize(k), path.trainErrorRefit(k), 'p', ...
             'MarkerSize', 12, 'MarkerFaceColor', cols{g}, ...
             'MarkerEdgeColor', 'k', 'LineWidth', 0.8);
-        % 归一化比值在最小误差接近 0 时会爆到 10^4 量级，用对数轴保住 knee 位置
-        set(ax, 'YScale', 'log');
         xlim(ax, [0 max(x) + 1]);
+        ylim(ax, [0 max(y) * 1.08]);
+        ylabel(ax, 'refit RMSE');
         title(ax, sprintf('%s | %s  knee S=%d, RMSE=%.3g', shortName, phaseNames{g}, ...
             path.supportSize(k), path.trainErrorRefit(k)), ...
             'FontSize', 9, 'Interpreter', 'none');

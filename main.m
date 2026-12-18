@@ -23,8 +23,7 @@
 % * human0918平地行走的关节角度、关节力矩和肌肉力验证
 % * 如何改变地形（上下坡、上下台阶等）？该方法拓展到基于实验数据的其他运动？
 clear all; close all; clc
-addpath(genpath('assets\'), genpath('model\'), genpath('functions\'), genpath('results\'))
-addpath(genpath('pipelines'))
+addpath(genpath('assets\'), genpath('model\'), genpath('functions\'), genpath('pipelines\'))
 projName = 'human0918'; % name of the musculoskeletal model (.osim)
 % Experiment group: data, Moco outputs, LASSO controller, initial state and
 % CMA-ES results all live inside this self-contained trial folder.  The

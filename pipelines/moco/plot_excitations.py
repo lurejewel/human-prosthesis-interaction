@@ -25,16 +25,23 @@ def read_sto(path):
 
 
 def muscle_columns(labels):
-    """Indices and names of muscle excitation (control) columns."""
+    """Indices and names of muscle excitation (control) columns.
+
+    Only `/forceset/<name>` counts: state columns (`/activation`,
+    `/normalized_tendon_force`) and derivative columns have a second path
+    segment and are skipped.
+    """
     idx, names = [], []
     for j, lab in enumerate(labels):
         if not lab.startswith("/forceset/"):
             continue
-        short = lab.rsplit("/", 1)[-1]
-        if short.startswith(("residual_", "reserve_")) or lab.endswith("/activation"):
+        rest = lab[len("/forceset/"):]
+        if "/" in rest:
+            continue
+        if rest.startswith(("residual_", "reserve_")):
             continue
         idx.append(j)
-        names.append(short)
+        names.append(rest)
     return idx, names
 
 

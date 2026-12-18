@@ -1,0 +1,147 @@
+our parameters : 66 gains + 18 biases = 84
+UN.par         : 25 length/force parameters + 21 other = 46 unique names (S11111 entries are counted once here, twice in the slot comparison)
+connection slots compared (phase, src, signal, target): 66 ours / 37 UN.par
+  both      : 15
+  ours only : 51
+  UN only   : 22
+self-feedback gains: ours 23/66, UN.par 24/37
+
+=== 1. BOTH (present in ours and in UN.par) ===
+  [stance] bifemsh      force   -> bifemsh      ours +1.1672   UN +0.2178
+  [stance] gastroc      force   -> gastroc      ours +1.1561   UN +0.6862
+  [stance] hamstrings   length  -> hamstrings   ours +0.6813   UN +0.7817
+  [stance] iliopsoas    length  -> iliopsoas    ours -0.0071   UN +2.0693
+  [stance] soleus       force   -> soleus       ours +0.7132   UN +0.9196
+  [stance] soleus       force   -> tib_ant      ours -0.4223   UN -0.7035
+  [stance] tib_ant      force   -> tib_ant      ours +0.9239   UN +0.6573
+  [stance] tib_ant      length  -> tib_ant      ours -0.4907   UN +0.6853
+  [stance] vasti        force   -> vasti        ours +1.3189   UN +0.7464
+  [stance] vasti        length  -> vasti        ours -0.3051   UN +1.5229
+  [swing ] bifemsh      force   -> bifemsh      ours +1.1225   UN +0.3019
+  [swing ] gastroc      force   -> gastroc      ours +1.0408   UN +0.6862
+  [swing ] glut_max     length  -> glut_max     ours +0.1231   UN +1.0603
+  [swing ] soleus       force   -> soleus       ours +0.9667   UN +0.9196
+  [swing ] soleus       force   -> tib_ant      ours -0.2384   UN -0.7035
+
+=== 2. OURS ONLY (not in UN.par) ===
+  [stance] bifemsh      length  -> gastroc       gain +1.3793
+  [stance] bifemsh      length  -> glut_max      gain +0.7867
+  [stance] gastroc      force   -> soleus        gain +0.5250
+  [stance] glut_max     force   -> glut_max      gain +1.6533
+  [stance] glut_max     length  -> tib_ant       gain -0.8279
+  [stance] hamstrings   force   -> hamstrings    gain +1.6470
+  [stance] hamstrings   force   -> rect_fem      gain +0.5759
+  [stance] iliopsoas    force   -> iliopsoas     gain +0.9347
+  [stance] iliopsoas    length  -> bifemsh       gain -0.0506
+  [stance] iliopsoas    length  -> hamstrings    gain +1.5820
+  [stance] iliopsoas    length  -> rect_fem      gain +0.1031
+  [stance] rect_fem     force   -> hamstrings    gain -0.0746
+  [stance] rect_fem     force   -> rect_fem      gain +0.8056
+  [stance] rect_fem     length  -> vasti         gain +0.0278
+  [stance] tib_ant      force   -> glut_max      gain +0.2708
+  [stance] tib_ant      force   -> hamstrings    gain +0.0942
+  [stance] tib_ant      force   -> vasti         gain +0.1228
+  [stance] tib_ant      length  -> hamstrings    gain +0.0797
+  [stance] vasti        length  -> hamstrings    gain +0.7414
+  [stance] vasti        length  -> tib_ant       gain -0.0630
+  [swing ] bifemsh      length  -> bifemsh       gain +0.0362
+  [swing ] bifemsh      length  -> glut_max      gain -0.0543
+  [swing ] bifemsh      length  -> rect_fem      gain +0.4003
+  [swing ] gastroc      force   -> glut_max      gain -0.2959
+  [swing ] gastroc      force   -> hamstrings    gain -0.2038
+  [swing ] glut_max     force   -> glut_max      gain +1.4149
+  [swing ] glut_max     length  -> bifemsh       gain -0.8610
+  [swing ] glut_max     length  -> hamstrings    gain -1.3473
+  [swing ] glut_max     length  -> tib_ant       gain +1.0738
+  [swing ] hamstrings   force   -> bifemsh       gain +0.4227
+  [swing ] hamstrings   force   -> glut_max      gain -0.0630
+  [swing ] hamstrings   force   -> hamstrings    gain +1.3576
+  [swing ] hamstrings   length  -> gastroc       gain -0.1103
+  [swing ] hamstrings   length  -> vasti         gain +0.0496
+  [swing ] iliopsoas    force   -> hamstrings    gain -0.3491
+  [swing ] iliopsoas    force   -> iliopsoas     gain +0.9210
+  [swing ] iliopsoas    length  -> gastroc       gain +0.4208
+  [swing ] iliopsoas    length  -> rect_fem      gain -0.6228
+  [swing ] iliopsoas    length  -> soleus        gain +0.5470
+  [swing ] rect_fem     force   -> rect_fem      gain +0.8731
+  [swing ] rect_fem     length  -> hamstrings    gain -0.1379
+  [swing ] soleus       force   -> bifemsh       gain -0.2349
+  [swing ] soleus       force   -> glut_max      gain +0.3147
+  [swing ] soleus       length  -> bifemsh       gain +0.2806
+  [swing ] soleus       length  -> glut_max      gain -0.0701
+  [swing ] tib_ant      force   -> glut_max      gain +0.3550
+  [swing ] tib_ant      length  -> hamstrings    gain -0.1338
+  [swing ] tib_ant      length  -> iliopsoas     gain +0.2598
+  [swing ] vasti        force   -> vasti         gain +1.8576
+  [swing ] vasti        length  -> iliopsoas     gain -0.0756
+  [swing ] vasti        length  -> soleus        gain -0.1121
+
+=== 3. UN.par ONLY (not identified by us) ===
+  [stance] gastroc      force   -> tib_ant       gain -0.8188   (S11111.gastroc-tib_ant.KF)
+  [stance] gastroc      length  -> gastroc       gain +0.4520   (S11111.gastroc.KL)
+  [stance] glut_max     length  -> glut_max      gain +0.5191   (S00011.glut_max.KL)
+  [stance] rect_fem     length  -> rect_fem      gain +0.0622   (S00011.rect_fem.KL)
+  [stance] soleus       length  -> soleus        gain +0.6810   (S11111.soleus.KL)
+  [stance] tib_ant      force   -> gastroc       gain -0.7706   (S11111.tib_ant-gastroc.KF)
+  [stance] tib_ant      force   -> soleus        gain -0.9860   (S11111.tib_ant-soleus.KF)
+  [stance] tib_ant      length  -> gastroc       gain -0.0295   (S11111.tib_ant-gastroc.KL)
+  [stance] tib_ant      length  -> soleus        gain -0.0497   (S11111.tib_ant-soleus.KL)
+  [swing ] gastroc      force   -> tib_ant       gain -0.8188   (S11111.gastroc-tib_ant.KF)
+  [swing ] gastroc      length  -> gastroc       gain +0.4520   (S11111.gastroc.KL)
+  [swing ] hamstrings   length  -> hamstrings    gain +0.1788   (S11100.hamstrings.KL)
+  [swing ] iliopsoas    length  -> hamstrings    gain -3.1414   (S11100.iliopsoas-hamstrings.KL)
+  [swing ] iliopsoas    length  -> iliopsoas     gain +0.8771   (S11100.iliopsoas.KL)
+  [swing ] rect_fem     length  -> rect_fem      gain +0.4143   (S11100.rect_fem.KL)
+  [swing ] soleus       length  -> soleus        gain +0.6810   (S11111.soleus.KL)
+  [swing ] tib_ant      force   -> gastroc       gain -0.7706   (S11111.tib_ant-gastroc.KF)
+  [swing ] tib_ant      force   -> soleus        gain -0.9860   (S11111.tib_ant-soleus.KF)
+  [swing ] tib_ant      force   -> tib_ant       gain +0.6573   (S11111.tib_ant.KF)
+  [swing ] tib_ant      length  -> gastroc       gain -0.0295   (S11111.tib_ant-gastroc.KL)
+  [swing ] tib_ant      length  -> soleus        gain -0.0497   (S11111.tib_ant-soleus.KL)
+  [swing ] tib_ant      length  -> tib_ant       gain +0.6853   (S11111.tib_ant.KL)
+
+=== UN.par parameters with no counterpart in our linear model ===
+  stance_load_threshold                    +0.2320
+  S11111.tib_ant.L0                        +0.5730
+  S11111.tib_ant.L0                        +0.5730
+  S11111.soleus.L0                         +0.8964
+  S11111.soleus.L0                         +0.8964
+  S11111.gastroc.L0                        +0.6808
+  S11111.gastroc.L0                        +0.6808
+  S00011.vasti.L0                          +0.6120
+  S00011.iliopsoas.L0                      +0.9141
+  S00011.rect_fem.L0                       +0.4316
+  S00011.hamstrings.L0                     +0.7948
+  S00011.glut_max.L0                       +0.8520
+  S00011.hamstrings-pelvis_tilt.KP         +1.2468
+  S00011.hamstrings-pelvis_tilt.KV         +0.2666
+  S00011.glut_max-pelvis_tilt.KP           +1.0787
+  S00011.rect_fem-pelvis_tilt.KP           -1.0338
+  S00011.rect_fem-pelvis_tilt.KV           -0.0301
+  S11100.iliopsoas.L0                      +0.7662
+  S11100.rect_fem.L0                       +1.1558
+  S11100.iliopsoas-pelvis_tilt.KP          +1.8123
+  S11100.iliopsoas-pelvis_tilt.KV          +0.2472
+  S11100.iliopsoas-hamstrings.L0           +0.6769
+  S11100.hamstrings.L0                     +1.1736
+  S11100.glut_max.L0                       +0.8598
+
+=== our biases (our model has an additive bias, UN.par has L0 offsets) ===
+  [stance] hamstrings_r   bias -2.7869
+  [stance] bifemsh_r      bias -0.0042
+  [stance] glut_max_r     bias -0.9491
+  [stance] iliopsoas_r    bias +0.0153
+  [stance] rect_fem_r     bias -0.1114
+  [stance] vasti_r        bias +0.1771
+  [stance] gastroc_r      bias -1.6195
+  [stance] soleus_r       bias -0.0074
+  [stance] tib_ant_r      bias +1.1986
+  [swing ] hamstrings_r   bias +1.3935
+  [swing ] bifemsh_r      bias +0.3281
+  [swing ] glut_max_r     bias -0.0087
+  [swing ] iliopsoas_r    bias -0.1093
+  [swing ] rect_fem_r     bias +0.2063
+  [swing ] vasti_r        bias -0.0478
+  [swing ] gastroc_r      bias -0.3535
+  [swing ] soleus_r       bias -0.4672
+  [swing ] tib_ant_r      bias -0.6001

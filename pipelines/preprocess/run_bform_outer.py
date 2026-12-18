@@ -248,6 +248,7 @@ def main(argv=None):
     update_id = 0
     s_solve = list(args.init_s) if args.init_s is not None else [1.0] * len(MUSCLES)
     guess = os.path.abspath(args.init_guess) if args.init_guess else None
+    prev_traj = None
     prev_J = None
     stable_count = 0
     if args.resume:
@@ -256,7 +257,8 @@ def main(argv=None):
         ck = json.load(open(args.resume, encoding="utf-8"))
         update_id = int(ck["next_update"])
         s_solve = [float(v) for v in ck["s_next"]]
-        guess = os.path.abspath(ck["solution"])
+        prev_traj = os.path.abspath(ck["solution"])
+        guess = os.path.abspath(ck["guess"]) if ck.get("guess") else None
         prev_J = float(ck["J"])
         stable_count = int(ck.get("stable_count", 0))
     if guess and not os.path.isfile(guess):
@@ -289,7 +291,7 @@ def main(argv=None):
                 "--emg-s-values", ",".join(f"{v:.8f}" for v in current_s),
                 "--emg-sparsity-random", "--tol", str(args.tol),
                 "--max-iter", str(args.max_iter),
-                "--seg-dir", seg_dir, "--tag", tag,
+                "--seg-dir", seg_dir, "--tag", tag, "--write-guess",
             ]
             if args.rigid_tendon:
                 cmd += ["--rigid-tendon"]
@@ -361,6 +363,18 @@ def main(argv=None):
         merged_path = os.path.join(
             outdir, f"{args.tag_prefix}_u{update_id:03d}_merged.sto")
         T_new = merge_trajectories(solution_paths, merged_path)
+        # the warm-start file keeps the implicit-derivative columns the solver
+        # needs as an initial guess; the merged solution above does not
+        guess_paths = [os.path.join(chunk_out, f"moco_inverse_solution_{tag}_guess.sto")
+                       for tag, chunk_out, _ in commands]
+        merged_guess_path = None
+        if all(os.path.isfile(p) for p in guess_paths):
+            merged_guess_path = os.path.join(
+                outdir, f"{args.tag_prefix}_u{update_id:03d}_merged_guess.sto")
+            merge_trajectories(guess_paths, merged_guess_path)
+        else:
+            print("  (no *_guess.sto from the chunks; next update runs cold)",
+                  flush=True)
         if args.s_domain == "solve":
             update_files = []
             for _, chunk_out, _ in commands:
@@ -376,8 +390,8 @@ def main(argv=None):
             os.path.join(chunk_out, f"moco_inverse_summary_{tag}.txt")
             for tag, chunk_out, _ in commands])
         rJ = abs(J - prev_J) / prev_J if prev_J else float("nan")
-        if guess:
-            T_prev = osim.MocoTrajectory(guess)
+        if prev_traj:
+            T_prev = osim.MocoTrajectory(prev_traj)
             u_rel = max_u_change(T_prev, T_new)
             act_rel = max_activation_change(T_prev, T_new)
         else:
@@ -402,7 +416,8 @@ def main(argv=None):
                 *[f"{v:.8f}" for v in s_solve],
                 *[f"{v:.8f}" for v in s_next]])
         ck = {"next_update": update_id + 1, "s_next": s_next,
-              "s_used": s_solve, "solution": merged_path, "J": J,
+              "s_used": s_solve, "solution": merged_path,
+              "guess": merged_guess_path, "J": J,
               "stable_count": stable_count, "domain": args.s_domain,
               "timestamp": time.strftime("%Y-%m-%dT%H:%M:%S")}
         tmp = ckpt_path + ".tmp"
@@ -410,7 +425,8 @@ def main(argv=None):
             json.dump(ck, fh, indent=2)
         os.replace(tmp, ckpt_path)
 
-        guess = merged_path
+        prev_traj = merged_path
+        guess = merged_guess_path
         s_solve = s_next
         prev_J = J
         update_id += 1
@@ -428,7 +444,8 @@ def main(argv=None):
 
     final_path = os.path.join(outdir, f"{args.tag_prefix}_final.sto")
     import shutil
-    shutil.copyfile(guess, final_path)
+    if prev_traj and os.path.isfile(prev_traj):
+        shutil.copyfile(prev_traj, final_path)
     final_s = os.path.join(outdir, f"{args.tag_prefix}_final_s_used.csv")
     with open(final_s, "w", encoding="utf-8") as fh:
         fh.write("muscle,s\n")
