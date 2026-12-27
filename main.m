@@ -39,6 +39,15 @@ if ~isfile(motionData)
         'Trial controller not found (%s); using legacy %s. Run run_lasso_pipeline(trialDir) to migrate.', ...
         fullfile(trialDir, 'lasso', 'lasso_controller.mat'), motionData);
 end
+% Initial state for the forward simulation.  The controller is identified on
+% this trial's *_simbody.osim data, but the forward model is human0918.osim,
+% whose legs are shorter: the trial's own initial state leaves the feet ~4 cm
+% above the ground, so t=0 starts with zero contact force, the model free
+% falls and the gait phase is mislabelled.  UN.sto is a SCONE run on
+% human0918.osim; this file is its first frame re-packed on human0918.osim,
+% so the joint moments also match the current muscle strengths.  Set to ''
+% to fall back to the controller's own initStatePath.
+initStateFile = 'tests/teacher_recovery_UN/UN_teacher_init_state.sto';
 
 %% =======================================================================
 %  CHECKPOINT CONFIGURATION
@@ -91,6 +100,12 @@ if resumeFromCheckpoint && isfile(checkpointFile)
     if isfield(ckp, 'initStatePath')
         initStatePath = ckp.initStatePath;
     end
+    if ~isempty(initStateFile) && ~strcmp(initStatePath, initStateFile)
+        warning('demo:resumeInitStateMismatch', ...
+            ['Checkpoint was created with initial state "%s" but initStateFile is "%s". ' ...
+             'The resumed run keeps the checkpoint pose; set resumeFromCheckpoint = 0 ' ...
+             'to start fresh with the new initial state.'], initStatePath, initStateFile);
+    end
 
     % --- recompute model static properties (needed by init_infra) ---
     if isfield(ckp, 'dofNames')
@@ -136,7 +151,7 @@ if resumeFromCheckpoint && isfile(checkpointFile)
 else
     % ====================  FRESH START  ====================
     resumeFromCheckpoint = false;
-    s = prepare_fresh_start(projName, motionData);
+    s = prepare_fresh_start(projName, motionData, initStateFile);
 
     % --- extract setup fields ---
     optCfg              = s.optCfg;

@@ -7,7 +7,9 @@
 %   optimization without re-running the whole optimization loop.
 %
 % Usage:
-%   1. Set `paraSourceFile` to a previous opt_result_*.mat file.
+%   1. Set `paraSourceFile` to a previous opt_result_*.mat file, or to a
+%      checkpoint.mat written by save_checkpoint (same best particle, read
+%      from the CMA-ES object).
 %   2. Run the script. It will load the best parameters, execute one
 %      forward simulation, print the fitness breakdown, and display
 %      multi-panel diagnostic plots.
@@ -20,7 +22,10 @@ addpath(genpath('assets'), genpath('model'), genpath('functions'))
 
 %% ---------- user configuration ----------
 projName       = 'human0918';  % <-- change to your model name (without .osim)
-paraSourceFile = 'results\opt_result_2026-11-28_07-26-37.mat';  % <-- change to your result file
+% NOTE: number of features has changed from 26 to 20, so
+% results/checkpoints before 2026-12-20 is deprecated.
+paraSourceFile = 'experiments\SQR_walking\sim\checkpoint.mat';
+% paraSourceFile = '_results_history\opt_result_2026-11-24_22-44-16.mat';  % <-- change to your result file
 
 simConfig.endTime = 10;
 simConfig.stepTime = 0.005;
@@ -31,6 +36,7 @@ showVideo         = 1;  % set to 0 to skip 3D visual playback
 
 %% load the parameter set to test
 loaded = load(paraSourceFile);
+initStatePath = '';
 if isfield(loaded, 'result')
     para = loaded.result.bestPara;
     % ---- LASSO controller metadata (needed for matrix-multiplication form) ----
@@ -43,6 +49,23 @@ if isfield(loaded, 'result')
     end
     fprintf('Loaded bestPara from: %s  (bestFit = %.6g, %d generations)\n', ...
         paraSourceFile, loaded.result.bestFit, loaded.result.generations);
+    if isfield(loaded.result, 'initStatePath')
+        initStatePath = loaded.result.initStatePath;
+    end
+elseif isfield(loaded, 'optConfig')
+    % ---- checkpoint.mat: the best particle is stored inside the CMA-ES object ----
+    if ~isfield(loaded, 'reflexParamMap') || ~isfield(loaded, 'reflexTemplate')
+        error(['Checkpoint does not contain reflexParamMap/reflexTemplate. ' ...
+               'Re-run the optimisation with the current demo script.']);
+    end
+    para = loaded.optConfig.recordForBestParticle.arx;
+    reflexParamMap = loaded.reflexParamMap;
+    reflexTemplate = loaded.reflexTemplate;
+    fprintf('Loaded bestPara from checkpoint: %s  (bestFit = %.6g, %d generations)\n', ...
+        paraSourceFile, loaded.optConfig.recordForBestParticle.fit, loaded.g);
+    if isfield(loaded, 'initStatePath')
+        initStatePath = loaded.initStatePath;
+    end
 else
     para = loaded.bestPara;  % legacy format
     fprintf('Loaded bestPara from: %s (legacy format)\n', paraSourceFile);
@@ -96,14 +119,14 @@ fprintf('\nTotal active feature-to-muscle connections: %d\n', nActiveTotal);
 fprintf('====================================================\n\n');
 
 %% read initial pose and joint moments from the per-experiment init state
-% New opt_result files record the initial-state .sto used by the optimisation
-% (result.initStatePath).  Legacy files fall back to UN.sto with a warning.
-if isfield(loaded.result, 'initStatePath') && ~isempty(loaded.result.initStatePath)
-    stoPath = loaded.result.initStatePath;
+% New opt_result / checkpoint files record the initial-state .sto used by the
+% optimisation (initStatePath).  Legacy files fall back to UN.sto with a warning.
+if ~isempty(initStatePath)
+    stoPath = initStatePath;
 else
     stoPath = 'tests/fixtures/UN.sto';
     warning('test_single_parameter:legacyInitState', ...
-        ['Result file has no initStatePath; falling back to UN.sto. ' ...
+        ['Parameter file has no initStatePath; falling back to UN.sto. ' ...
          'Re-run the optimisation with the current demo to record the ' ...
          'per-experiment initial state.']);
 end

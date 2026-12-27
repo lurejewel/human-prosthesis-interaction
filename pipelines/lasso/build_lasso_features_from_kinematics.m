@@ -8,8 +8,9 @@ function F = build_lasso_features_from_kinematics(modelFile, time, q, qdot, ...
 %
 %   1–9   归一化纤维长度 lCEN（同侧 9 块肌肉）
 %   10–18 归一化 MTU 力 fATN = F_fiber_along_tendon / Fmax
-%         注意：fATN 对“所有肌肉统一缩放 Fmax”是不变的（分子也按同一比例
-%         缩放）；只有 lopt/tendon slack/几何或非均匀 Fmax 改变才会改变它。
+%         注意：fATN 对 Fmax 缩放是不变的——每块肌肉的纤维力与它自己的 Fmax
+%         成正比，所以逐块缩放（非均匀）也一样不变；只有 lopt / tendon slack
+%         / 几何改变才会改变它。
 %   19–20 pelvis_tilt 的角度与角速度
 %
 % MocoInverse 的结果里有 q、qdot、activation，但没有 lCEN/fATN。因此需要

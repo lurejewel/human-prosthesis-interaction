@@ -1,4 +1,4 @@
-function s = prepare_fresh_start(projName, motionData)
+function s = prepare_fresh_start(projName, motionData, initStateFile)
 % Name: prepare_fresh_start
 % Description: Set up a fresh CMA-ES optimisation run for the muscle-reflex
 %   predictive simulation.  Loads the LASSO controller from motionData,
@@ -19,6 +19,9 @@ function s = prepare_fresh_start(projName, motionData)
 %                  ..._moco_consensus_pi70.mat : tolSelect + stability
 %                      pi>=0.7 -> 175 parameters (held-out +8.5%)
 %                  ..._moco_consensus.mat : majority consensus -> 247 params
+%   initStateFile - (optional) initial-state .sto that overrides the
+%                controller's own initStatePath.  Needed when the controller
+%                was identified on a different model than the forward model.
 %
 % Output struct fields:
 %   optCfg, simConfig, initPose, a_opt, modelStaticProp, ...
@@ -31,6 +34,9 @@ if nargin < 2 || isempty(motionData)
     error('prepare_fresh_start:motionDataRequired', ...
         ['motionData (path to the LASSO identification result .mat) is ' ...
          'required, e.g. ''results/lasso_controller_result_moco.mat''.']);
+end
+if nargin < 3
+    initStateFile = '';
 end
 
 %% ---- reproducibility configuration ----
@@ -67,14 +73,19 @@ lassoFile = motionData;
 %% ---- read initial kinematics and joint moments ----
 % Per-experiment initial state packed by the LASSO identification
 % (write_init_state_sto, first frame of that group's analysis window).
-% No longer hard-coded to UN.sto.
-if isempty(initStatePath)
+% initStateFile overrides it — required when the controller was identified
+% on a different model than the forward model (see main.m).
+if ~isempty(initStateFile)
+    stoPath = initStateFile;
+    fprintf('[init] initial state overridden: %s\n', stoPath);
+elseif isempty(initStatePath)
     error('prepare_fresh_start:noInitStatePath', ...
         ['LASSO file "%s" has no initStatePath field. Re-run the LASSO ' ...
          'identification (Adaptive_LASSO_MocoInverse.m) to generate the ' ...
          'per-experiment initial state.'], lassoFile);
+else
+    stoPath = initStatePath;
 end
-stoPath = initStatePath;
 assert(isfile(stoPath), 'Initial-state file not found: %s', stoPath);
 fprintf('[init] reading initial state from %s\n', stoPath);
 
