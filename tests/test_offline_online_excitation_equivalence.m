@@ -164,7 +164,38 @@ A = struct('featOnR', Z, 'featOnL', Z, 'featOffR', Z, 'featRefR', Z, 'featRefL',
     'gOnR', zeros(nF,1), 'gOnL', zeros(nF,1), ...
     'gOffR', zeros(nF,1), 'gOffL', zeros(nF,1), ...
     'gDesR', zeros(nF,1), 'gDesL', zeros(nF,1), ...
-    'stateR', zeros(nF,1), 'stateL', zeros(nF,1), 'rawIdx', rawIdx(:));
+    'stateR', zeros(nF,1), 'stateL', zeros(nF,1), ...
+    'stateOffR', zeros(nF,1), 'rawIdx', rawIdx(:));
+
+% ---- 控制器布局：全局 phase->group 与 (肌肉 × 状态) 路由 -------------------
+% 全部从控制器文件自身字段独立推导，不复用 loader/unpack 的结果，
+% 这样路由表本身也在被测范围内。
+nMusCtl = numel(lasso.muscleNames);
+nGroups = numel(lasso.groups);
+ruleGroup = zeros(1, max(lasso.phaseIds) + 1);
+for g = 1:nGroups
+    for ph = lasso.groups(g).phases
+        ruleGroup(ph + 1) = g;
+    end
+end
+if isfield(lasso, 'muscleGroupAssign') && ~isempty(lasso.muscleGroupAssign)
+    ctlAssign = logical(lasso.muscleGroupAssign);
+else
+    ctlAssign = true(nMusCtl, nGroups);
+end
+routeExp = zeros(nMusCtl, numel(lasso.phaseIds));
+for p = 1:numel(lasso.phaseIds)
+    stateId = lasso.phaseIds(p);
+    for m = 1:nMusCtl
+        cand = find(ctlAssign(m, :) & arrayfun( ...
+            @(g) any(lasso.groups(g).phases == stateId), 1:nGroups));
+        if numel(cand) ~= 1
+            error('test_offline_online:badRoute', ...
+                '肌肉 %d 状态 %g 对应 %d 个已分配组。', m, stateId, numel(cand));
+        end
+        routeExp(m, p) = cand;
+    end
+end
 
 for i = 1:nF
     r = rawIdx(i);
@@ -191,19 +222,28 @@ for i = 1:nF
     end
     A.gOnR(i) = reflexTemplate.groupOfPhase(pR);
     A.gOnL(i) = reflexTemplate.groupOfPhase(pL);
-    % 离线侧必须用 pipeline 实际采用的分组（D.phaseMask），而不是本脚本重算的
-    % 规则，否则比的是反事实。左腿离线没有拟合，按同一条 target 帧规则镜像。
-    A.gOffR(i) = 1 + double(D.phaseMask.swing(j));
-    A.gOffL(i) = 1 + double(sL > 1);
-    A.gDesR(i) = 1 + double(sR > 1);
-    A.gDesL(i) = 1 + double(sL > 1);
+    % 离线侧必须用 pipeline 实际采用的目标帧状态（D.stateTarget），而不是本脚本
+    % 重算的规则，否则比的是反事实。左腿离线没有拟合，按同一条规则镜像。
+    sOff = D.stateTarget(j);
+    pOff = find(lasso.phaseIds == sOff, 1);
+    if isempty(pOff)
+        error('test_offline_online:unknownPhase', ...
+            '帧 %d 的 D.stateTarget = %d 不在 phaseIds 中。', j, sOff);
+    end
+    A.stateOffR(i) = sOff;
+    A.gOffR(i) = ruleGroup(sOff + 1);
+    A.gOffL(i) = ruleGroup(sL + 1);
+    A.gDesR(i) = ruleGroup(sR + 1);
+    A.gDesL(i) = ruleGroup(sL + 1);
 
     A.latOnR(i,:) = A.featOnR(i,:) * reflexParams.beta{pR} + reflexParams.bias{pR};
     A.latOnL(i,:) = A.featOnL(i,:) * reflexParams.beta{pL} + reflexParams.bias{pL};
-    A.latOffR(i,:) = A.featOffR(i,:) * lasso.groups(A.gOffR(i)).beta ...
-                     + lasso.groups(A.gOffR(i)).bias(:)';
-    A.latOffL(i,:) = A.featRefL(i,:) * lasso.groups(A.gOffL(i)).beta ...
-                     + lasso.groups(A.gOffL(i)).bias(:)';
+    for m = 1:nMusCtl
+        gR = routeExp(m, pOff);
+        A.latOffR(i,m) = A.featOffR(i,:) * lasso.groups(gR).beta(:,m) + lasso.groups(gR).bias(m);
+        gL = routeExp(m, pL);
+        A.latOffL(i,m) = A.featRefL(i,:) * lasso.groups(gL).beta(:,m) + lasso.groups(gL).bias(m);
+    end
 
     exc = cal_muscle_excitation(modelInfo, k);
     A.excOnR(i,:) = exc(1:9)';
@@ -245,37 +285,37 @@ if ~featNameOK
     end
 end
 
-% -- 检查 2：phase -> group 映射 + delay 一致
+% -- 检查 2：分组布局 / (肌肉 × 状态) 路由 / delay 一致
 grpOK = true;
 for g = 1:numel(lasso.groups)
     for ph = lasso.groups(g).phases
-        pIdx = find(reflexTemplate.phaseIds == ph, 1);
-        grpOK = grpOK && ~isempty(pIdx) && reflexTemplate.groupOfPhase(pIdx) == g;
+        grpOK = grpOK && any(reflexTemplate.phaseIds == ph);
     end
 end
-ruleGroup = arrayfun(@(s) find(cellfun(@(gp) any(gp == s), fitOpts.groupPhases), 1), 0:4);
-onlineGroup = arrayfun(@(s) reflexTemplate.groupOfPhase( ...
-    find(reflexTemplate.phaseIds == s, 1)), 0:4);
-grpOK = grpOK && isequal(ruleGroup, onlineGroup) ...
-    && isequal(reflexTemplate.groupPhases, fitOpts.groupPhases);
+grpOK = grpOK && isequal(reflexTemplate.groupPhases, {lasso.groups.phases});
+routeOK = isequal(routeExp, reflexTemplate.groupOfMuscleState);
 delayOK = st.muscle.delay == delaySteps;
-R = add(R, 2, 'phase->group 映射 / 神经延迟一致', grpOK && delayOK, ...
-    sprintf('groupOfPhase = [%s]（期望 [1 1 2 2 2]）; st.muscle.delay = %d, delaySteps = %d', ...
-    num2str(reflexTemplate.groupOfPhase), st.muscle.delay, delaySteps));
+R = add(R, 2, '分组布局 / 肌肉×状态路由 / 神经延迟一致', ...
+    grpOK && routeOK && delayOK, ...
+    sprintf('groups = %s; 路由表一致 = %d; st.muscle.delay = %d, delaySteps = %d', ...
+    strjoin({lasso.groups.label}, '/'), routeOK, st.muscle.delay, delaySteps));
 
-% -- 检查 3：mask 打包 / 解包 round-trip（真实控制器）
+% -- 检查 3：mask 打包 / 解包 round-trip（真实控制器，逐肌肉按路由取组）
 rtOK = true; rtDetail = {};
 for p = 1:reflexTemplate.nPhases
-    g = reflexTemplate.groupOfPhase(p);
-    dB = max(abs(reflexParams.beta{p}(:) - lasso.groups(g).beta(:)));
-    db = max(abs(reflexParams.bias{p}(:) - lasso.groups(g).bias(:)));
-    zeroOK = all(reflexParams.beta{p}(~reflexTemplate.mask{p}) == 0);
-    idxOK  = isequal(reflexParamMap.phases(p).betaLinIdx, find(reflexTemplate.mask{p}));
-    rtOK = rtOK && dB <= exact && db <= exact && zeroOK && idxOK;
-    rtDetail{end+1} = sprintf('p%d(g%d) dB=%.2e db=%.2e mask外零=%d linIdx=%d', ...
-        p, g, dB, db, zeroOK, idxOK); %#ok<AGROW>
+    worstB = 0; worstb = 0; zeroOK = true; idxOK = true;
+    for m = 1:nMusCtl
+        g = routeExp(m, p);
+        worstB = max(worstB, max(abs(reflexParams.beta{p}(:,m) - lasso.groups(g).beta(:,m))));
+        worstb = max(worstb, abs(reflexParams.bias{p}(m) - lasso.groups(g).bias(m)));
+        zeroOK = zeroOK && all(reflexParams.beta{p}(~reflexTemplate.mask{p}(:,m), m) == 0);
+        idxOK  = idxOK && isequal(find(reflexTemplate.mask{p}(:,m)), find(lasso.groups(g).mask(:,m)));
+    end
+    rtOK = rtOK && worstB <= exact && worstb <= exact && zeroOK && idxOK;
+    rtDetail{end+1} = sprintf('p%d dB=%.2e db=%.2e mask外零=%d linIdx=%d', ...
+        p, worstB, worstb, zeroOK, idxOK); %#ok<AGROW>
 end
-R = add(R, 3, 'mask 打包/解包 round-trip', rtOK, strjoin(rtDetail, '; '));
+R = add(R, 3, 'mask 打包/解包 round-trip（逐肌肉路由）', rtOK, strjoin(rtDetail, '; '));
 
 % -- 检查 4：离线设计矩阵行对齐（D.X vs 按列名独立装配的参考行）
 [dOff, iOff, fOff] = maxdiff(A.featOffR, A.featRefR);
@@ -290,6 +330,14 @@ R = add(R, 5, '右腿 20 特征 (在线 == 参考)', dOnR <= exact, ...
 R = add(R, 6, '左腿 20 特征 (在线 == 参考)', dOnL <= exact, ...
     sprintf('maxdiff = %.3e (帧 %d, 特征 %d %s)', dOnL, rawIdx(iOnL), fOnL, ...
     strrep(onlineNames{fOnL}, '_r', '_l')));
+
+% -- 检查 12：骨盆两列（特征 19/20）在线 == 离线同一帧
+% 运行时骨盆取 labelHistory(:, k-1)、肌肉特征取 lCEN/fATN(:, k)，两者在同一次
+% ModelInfo.update 里分别写在第 k-1 / k 列，对应同一个物理状态；若骨盆真比肌肉
+% 特征多滞后一帧，这里会直接失败。
+[dPel, iPel, fPel] = maxdiff(A.featOnR(:, 19:20), A.featRefR(:, 19:20));
+R = add(R, 12, '骨盆两列在线 == 离线同一帧（无额外滞后）', dPel <= exact, ...
+    sprintf('maxdiff = %.3e (帧 %d, 特征 %d)', dPel, rawIdx(iPel), 18 + fPel));
 
 % -- 检查 7/8：9 肌肉 X*beta + b
 [dLatR, iLatR, mLatR] = maxdiff(A.latOnR, A.latOffR);
@@ -316,20 +364,20 @@ R = add(R, 9, '限幅后 excitation（统一限幅语义 [c,1]）', dExcR <= lat
 R = add(R, 10, '在线内部一致性 clip(A*beta+b,[c,1])', max(dIntR, dIntL) <= exact, ...
     sprintf('右 %.3e, 左 %.3e', dIntR, dIntL));
 
-% -- 检查 11：离线相位分组按 target 帧（与 SCONE 参考控制器一致）
-gFromD = ones(nF, 1);
-gFromD(D.phaseMask.swing(rawIdx)) = 2;
-nPhaseBad = nnz(gFromD ~= A.gDesR);
+% -- 检查 11：离线分组用的目标帧状态 == 原始表的目标帧状态
+sFromD = D.stateTarget(rawIdx);
+nPhaseBad = nnz(sFromD ~= A.stateR);
 if nPhaseBad > 0
-    e = find(gFromD ~= A.gDesR, 1);
-    phaseDetail = sprintf('%d/%d 帧不符合 target 帧规则，例：帧 %d stateR(r)=%d stateR(r+%d)=%d -> D.phaseMask g%d, 期望 g%d', ...
-        nPhaseBad, nF, rawIdx(e), A.stateR(e), delaySteps, ...
-        T.data(min(rawIdx(e)+delaySteps, nT), col('leg1_r.state')), gFromD(e), A.gDesR(e));
+    e = find(sFromD ~= A.stateR, 1);
+    phaseDetail = sprintf(['%d/%d 帧不符合 target 帧规则，例：帧 %d ', ...
+        'D.stateTarget=%d，原始表 stateR(r+%d)=%d'], ...
+        nPhaseBad, nF, rawIdx(e), sFromD(e), delaySteps, A.stateR(e));
 else
-    phaseDetail = sprintf('%d 帧全部符合 target 帧规则（stance %d / swing %d）', ...
-        nF, nnz(A.gDesR == 1), nnz(A.gDesR == 2));
+    phaseDetail = sprintf('%d 帧全部符合 target 帧规则（状态分布：%s）', ...
+        nF, strjoin(arrayfun(@(s) sprintf('%d:%d', s, nnz(A.stateR == s)), ...
+        unique(A.stateR)', 'UniformOutput', false), ' '));
 end
-R = add(R, 11, '离线相位分组按 target 帧（与 teacher 一致）', nPhaseBad == 0, phaseDetail);
+R = add(R, 11, '离线分组按 target 帧（与 teacher 一致）', nPhaseBad == 0, phaseDetail);
 
 %% ---- 6. 剩余限幅上限差异 + 覆盖度（INFO） --------------------------------
 natOffR = max(A.latOffR, cFloor);   % 离线原生：只有下限，不设上限
@@ -522,8 +570,9 @@ end
 % -- 标准化：特征一致但 latent 不一致时，检验系数是否停留在标准化尺度
 if (has(7) || has(8)) && max(abs(A.featOnR - A.featRefR), [], 'all') <= 1e-12
     fprintf('[标准化] 特征一致而 latent 不一致，检验尺度假设\n');
-    beta = lasso.groups(1).beta; bias = lasso.groups(1).bias(:)';
-    idx = A.gOffR == 1;
+    g1 = A.gOffR(find(A.gOffR > 0, 1));
+    beta = lasso.groups(g1).beta; bias = lasso.groups(g1).bias(:)';
+    idx = A.gOffR == g1;
     if any(idx)
         latStd = D.X_std(idx, :) * beta + bias;
         latOrig = D.X(idx, :) * beta + bias;
@@ -567,14 +616,11 @@ if nBad > 0
     end
 end
 if has(11)
-    gD = ones(numel(rawIdx), 1);
-    gD(D.phaseMask.swing(rawIdx)) = 2;
-    nFeat = nnz(gD ~= A.gOnR);
-    nTarg = nnz(gD ~= A.gDesR);
-    fprintf('[phase->group] D.phaseMask 与 target 帧规则差 %d 帧，与 feature 帧规则差 %d 帧\n', ...
-        nTarg, nFeat);
-    if nFeat == 0 && nTarg > 0
-        fprintf('  -> D.phaseMask 仍按 feature 帧分组：load_lasso_design_matrices 的 STEP 2B 没做 delaySteps 平移\n');
+    sD = D.stateTarget(rawIdx);
+    nTarg = nnz(sD ~= A.stateR);
+    fprintf('[phase->group] D.stateTarget 与原始表目标帧状态差 %d 帧\n', nTarg);
+    if nTarg > 0
+        fprintf('  -> load_lasso_design_matrices 的目标帧状态与 delaySteps 平移不一致\n');
     end
 end
 

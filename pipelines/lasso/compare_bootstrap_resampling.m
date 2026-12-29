@@ -42,13 +42,27 @@ Rrun = Rrun.R;
 S = load(fullfile(here, '..', '..', 'experiments', 'SQR_walking', 'lasso', 'moco_lasso_dataset.mat'), 'ds');
 fitOptions = struct();
 fitOptions.gamma = 1; fitOptions.epsilonOLS = 1e-8; fitOptions.nzTol = 1e-5;
-fitOptions.lambda1 = 0; fitOptions.c = 0.01; fitOptions.rho = 50;
+fitOptions.c = 0.01; fitOptions.rho = 50;
 fitOptions.delaySteps = 1; fitOptions.excitationThreshold = 0.01;
 fitOptions.robustInitIter = 2; fitOptions.robustIter = 2;
 fitOptions.huberDeltaFactor = 1.345;
 fitOptions.source = 'MocoInverse';
-fitOptions.groupLabels = {'stance', 'swing'};
-fitOptions.groupPhases = {[0 1], [2 3 4]};
+% The comparison must use the SAME layout and priors as the run-bootstrap
+% diagnostics it is compared against; take them from that run when available.
+if isfield(Rrun, 'options') && isfield(Rrun.options, 'fitOptions')
+    srcOpts = Rrun.options.fitOptions;
+    fitOptions.groupLabels = srcOpts.groupLabels;
+    fitOptions.groupPhases = srcOpts.groupPhases;
+    for fld = {'muscleGroupAssign', 'muscleGroupFallback', 'penaltyMatrix', ...
+            'adaptiveWeightClip', 'ridgeInit', 'selfLengthNonneg'}
+        if isfield(srcOpts, fld{1})
+            fitOptions.(fld{1}) = srcOpts.(fld{1});
+        end
+    end
+else
+    fitOptions.groupLabels = {'stance', 'swing'};
+    fitOptions.groupPhases = {[0 1], [2 3 4]};
+end
 fitOptions.lambdaPathConfig = struct('nLambda', 60, 'lambdaMinRatio', 1e-4, ...
     'tolSelect', 0.05, 'selectionMetric', 'post_refit_train_censored_rmse');
 fitOptions.sampleWeight = S.ds.sampleWeight(:);
@@ -72,8 +86,13 @@ Cr = Rrun.consensus;
 Ci = Riid.consensus;
 groupLabels = fitOptions.groupLabels;
 
+nGrpCmp = numel(groupLabels);
 fprintf('\n===== RUN-LEVEL vs I.I.D. BOOTSTRAP (K=%d) =====\n', nSeeds);
-fprintf('%-34s | %-17s | %-17s\n', 'metric', groupLabels{1}, groupLabels{2});
+fprintf('%-34s', 'metric');
+for g = 1:nGrpCmp
+    fprintf(' | %-17s', groupLabels{g});
+end
+fprintf('\n');
 rows = {};
 metricNames = {'mean pairwise Jaccard', 'stable-on (pi>=0.9)', ...
     'stable-off (pi<=0.1)', 'ambiguous', 'majority mask nnz', ...
@@ -82,10 +101,17 @@ valsRun = [Cr.jaccardMean; Cr.nStableOn; Cr.nStableOff; Cr.nAmbiguous; ...
     cellfun(@nnz, Cr.mask); Cr.modeFraction; Cr.meanCoverage];
 valsIid = [Ci.jaccardMean; Ci.nStableOn; Ci.nStableOff; Ci.nAmbiguous; ...
     cellfun(@nnz, Ci.mask); Ci.modeFraction; Ci.meanCoverage];
-fprintf('%-34s | %8s %8s | %8s %8s\n', '', 'run', 'iid', 'run', 'iid');
+fprintf('%-34s', '');
+for g = 1:nGrpCmp
+    fprintf(' | %8s %8s', 'run', 'iid');
+end
+fprintf('\n');
 for i = 1:numel(metricNames)
-    fprintf('%-34s | %8.3f %8.3f | %8.3f %8.3f\n', metricNames{i}, ...
-        valsRun(i, 1), valsIid(i, 1), valsRun(i, 2), valsIid(i, 2));
+    fprintf('%-34s', metricNames{i});
+    for g = 1:nGrpCmp
+        fprintf(' | %8.3f %8.3f', valsRun(i, g), valsIid(i, g));
+    end
+    fprintf('\n');
 end
 
 C = struct();

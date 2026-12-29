@@ -64,7 +64,6 @@ options = struct();
 options.gamma            = 1;
 options.epsilonOLS       = 1e-8;
 options.nzTol            = 1e-5;
-options.lambda1          = 0;
 options.c                = 0.01;   % must match cleanOpts.floor
 options.rho              = 50;
 options.delaySteps       = 1;      % 10 ms at the 100 Hz LASSO grid
@@ -73,8 +72,12 @@ options.robustInitIter   = 2;
 options.robustIter       = 2;
 options.huberDeltaFactor = 1.345;
 options.source           = 'MocoInverse';
-options.groupLabels      = {'stance', 'swing'};
-options.groupPhases      = {[0 1], [2 3 4]};
+% Control groups: stance {0,1} / liftoff {2} / swing {3,4} for EVERY muscle.
+% Liftoff is a loaded push-off regime whose activity differs sharply from real
+% swing (soleus 0.54 vs 0.03; Liftoff alone carried 48% of the soleus
+% swing-group squared error), so it gets its own model everywhere.
+options.groupLabels      = {'stance', 'liftoff', 'swing'};
+options.groupPhases      = {[0 1], [2], [3 4]};
 options.lambdaPathConfig = struct( ...
     'nLambda', 60, ...
     'lambdaMinRatio', 1e-4, ...
@@ -110,12 +113,20 @@ nMuscles = numel(ds.muscleNames);
 assert(mod(nMuscles, 2) == 0, 'Expected right/left muscle pairs.');
 nMusclesPerSide = nMuscles / 2;
 nFeatures = 2 * nMusclesPerSide + 2;
-Q = 2 * ones(nFeatures, nMusclesPerSide);
+Q = 50 * ones(nFeatures, nMusclesPerSide);        % cross-muscle length feedback
 jointsFirst = 2 * nMusclesPerSide + 1;
 for m = 1:nMusclesPerSide
-    Q([m, m + nMusclesPerSide], m) = 1;
+    Q(m, m) = 1;                     % self length feedback stays the cheapest
+    Q(m + nMusclesPerSide, m) = 10;  % self force feedback
     Q(jointsFirst:end, m) = 10;
 end
+% cross-muscle force feedback penalised hardest
+forceRows = (nMusclesPerSide + 1):(2 * nMusclesPerSide);
+forceBlock = Q(forceRows, :);
+selfMask = false(nMusclesPerSide, nMusclesPerSide);
+selfMask(1:nMusclesPerSide + 1:end) = true;
+forceBlock(~selfMask) = 50;
+Q(forceRows, :) = forceBlock;
 muscleNames = ds.muscleNames(1:nMusclesPerSide);
 hipMuscles = find(ismember(muscleNames, ...
     {'hamstrings_r', 'glut_max_r', 'iliopsoas_r', 'rect_fem_r'}));
@@ -129,6 +140,18 @@ assert(numel(hipMuscles) == 4 && numel(kneeMuscles) == 5 && ...
 Q(jointsFirst:end, hipMuscles) = 2;   % pelvis tilt & velocity
 options.penaltyMatrix = Q;
 
+% ---- per-muscle control groups -----------------------------------------
+% Every muscle uses all three groups (see the groupLabels comment above).
+nGroupsHere = numel(options.groupLabels);
+assign = true(nMusclesPerSide, nGroupsHere);
+options.muscleGroupAssign   = assign;
+options.muscleGroupFallback = [];
+
+% ---- batch-1 identification settings ------------------------------------
+options.adaptiveWeightClip = [0.5 2];   % median-normalised adaptive weights
+options.ridgeInit          = 0.1;       % ridge initial estimate
+options.selfLengthNonneg   = true;      % K_L,self >= 0
+
 options.sampleWeight = ds.sampleWeight(:);
 options.preprocessing = ds.meta;
 
@@ -139,7 +162,7 @@ fprintf('[input] target  : %s\n', ds.qc.cleaning.targetSource);
 fprintf('[input] valid   : %d / %d samples (%.1f %%)\n', ...
     nnz(ds.validMask), numel(ds.validMask), 100 * mean(ds.validMask));
 fprintf('[input] model   : %s\n', ds.meta.modelFile);
-fprintf('[prior] Q       : self length/force = 1; other muscle feedback = 2; pelvis = 2 for hip muscles, 10 otherwise\n');
+fprintf('[prior] Q       : self length = 1; self force = 10; cross length = 50; cross force = 50; pelvis = 2 for hip muscles, 10 otherwise (clip [0.5,2])\n');
 
 %% ---- fit ---------------------------------------------------------------
 [fit, lasso] = fit_adaptive_lasso_phase_model(datasetSto, options);
@@ -240,26 +263,40 @@ end
 end
 
 function plot_full_data_knee(fit, figFile)
-phaseNames = {'stance', 'swing'};
-cols = {[0.90 0.55 0.10], [0.15 0.45 0.75]};
-styles = {'-', '--'};
+phaseNames = fit.options.groupLabels(:);
+nG = numel(phaseNames);
+cols = {[0.90 0.55 0.10], [0.15 0.45 0.75], [0.35 0.60 0.30], [0.55 0.35 0.65], [0.25 0.25 0.25]};
+styles = {'-', '--', ':', '-.', '-'};
 muscleNames = fit.muscleNames;
 shortName = strrep(muscleNames, '_r', '');
 abbr = {'HAM', 'BIF', 'GLU', 'ILI', 'REC', 'VAS', 'GAS', 'SOL', 'TA'};
 nMus = numel(muscleNames);
-kneeNnz = zeros(2, nMus);
+kneeNnz = zeros(nG, nMus);
+if isfield(fit, 'muscleGroupAssign') && ~isempty(fit.muscleGroupAssign)
+    groupAssign = logical(fit.muscleGroupAssign);
+else
+    groupAssign = true(nMus, nG);
+end
 xMax = 25;
 yMax = 3;
 
 for m = 1:nMus
-    for g = 1:2
+    for g = 1:nG
+        if ~groupAssign(m, g)
+            kneeNnz(g, m) = 0;
+            continue;
+        end
         path = fit.LambdaPath.(phaseNames{g}){m};
         x = path.supportSize(:);
         y = path.trainErrorRefit(:) / max(path.minTrainErrorRefit, eps);
         ok = isfinite(x) & isfinite(y) & x >= path.minSupport;
-        xMax = max(xMax, max(x(ok)) + 2);
-        yMax = max(yMax, 1.05 * max(y(ok)));
-        kneeNnz(g, m) = path.supportSize(path.selectedIdx);
+        if any(ok)
+            xMax = max(xMax, max(x(ok)) + 2);
+            yMax = max(yMax, 1.05 * max(y(ok)));
+        end
+        if path.selectedIdx >= 1
+            kneeNnz(g, m) = path.supportSize(path.selectedIdx);
+        end
     end
 end
 
@@ -268,7 +305,10 @@ fig = figure('Name', 'Full-data LASSO knee selection', 'Color', 'w', ...
 tl = tiledlayout(4, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
 for m = 1:nMus
     nexttile(m); hold on; grid on;
-    for g = 1:2
+    for g = 1:nG
+        if ~groupAssign(m, g)
+            continue;
+        end
         path = fit.LambdaPath.(phaseNames{g}){m};
         x = path.supportSize(:);
         y = path.trainErrorRefit(:) / max(path.minTrainErrorRefit, eps);
@@ -287,8 +327,10 @@ for m = 1:nMus
             'MarkerFaceColor', cols{g}, 'MarkerEdgeColor', 'k', 'LineWidth', 0.8);
     end
     xlim([0 xMax]); ylim([0.98 yMax]);
-    title(sprintf('%s   (knee S%d/W%d)', shortName{m}, ...
-        kneeNnz(1, m), kneeNnz(2, m)), 'FontSize', 9, 'Interpreter', 'none');
+    kneeTxt = strjoin(arrayfun(@(g) sprintf('%s=%d', phaseNames{g}, kneeNnz(g, m)), ...
+        1:nG, 'UniformOutput', false), ' ');
+    title(sprintf('%s   (knee %s)', shortName{m}, kneeTxt), ...
+        'FontSize', 9, 'Interpreter', 'none');
     if m > 6
         xlabel('support size (nonzeros)');
     end
@@ -316,9 +358,11 @@ hK = plot(nan, nan, 'p', 'MarkerSize', 10, 'MarkerFaceColor', [0.6 0.6 0.6], ...
 legend([hS hW hK], {'stance: dots = lambdas, solid = Pareto front', ...
     'swing: dots = lambdas, dashed = Pareto front', ...
     'selected knee (actual path index)'}, 'Location', 'northwest', 'FontSize', 7);
-text(0.02, 0.48, sprintf(['knee support: stance %d + swing %d nonzeros\n' ...
-    '=> %d parameters (incl. 18 biases)\nmean refit RMSE = %.5g'], ...
-    sum(kneeNnz(1, :)), sum(kneeNnz(2, :)), sum(kneeNnz(:)) + 18, ...
+groupTxt = strjoin(arrayfun(@(g) sprintf('%s %d', phaseNames{g}, sum(kneeNnz(g, :))), ...
+    1:nG, 'UniformOutput', false), ' + ');
+text(0.02, 0.48, sprintf(['knee support: %s nonzeros\n' ...
+    '=> %d parameters (incl. %d biases)\nmean refit RMSE = %.5g'], ...
+    groupTxt, sum(kneeNnz(:)) + nnz(groupAssign), nnz(groupAssign), ...
     mean(fit.RMSE_refit_full)), 'Units', 'normalized', 'FontSize', 9, ...
     'VerticalAlignment', 'top');
 title(tl, 'Full-data adaptive LASSO: per-muscle knee selection', 'FontSize', 11);
@@ -337,11 +381,18 @@ fprintf('\n========== IDENTIFIED CONTROLLER PARAMETERS ==========\n');
 fprintf('Every selected-mask gain and every bias is printed.\n');
 nGain = 0;
 nAtBound = 0;
+if isfield(lasso, 'muscleGroupAssign') && ~isempty(lasso.muscleGroupAssign)
+    groupAssign = logical(lasso.muscleGroupAssign);
+else
+    groupAssign = true(numel(lasso.muscleNames), numel(lasso.groups));
+end
+nBias = nnz(groupAssign);
 for g = 1:numel(lasso.groups)
     grp = lasso.groups(g);
     fprintf('\n[%s | gait phase(s): %s]\n', grp.label, ...
         strjoin(string(grp.phases), ', '));
     for m = 1:numel(lasso.muscleNames)
+        if ~groupAssign(m, g), continue; end
         muscle = lasso.muscleNames{m};
         bias = grp.bias(m);
         nAtBound = nAtBound + any(abs(bias - bounds) < boundTol);
@@ -365,7 +416,7 @@ for g = 1:numel(lasso.groups)
     end
 end
 fprintf('\nTotal selected gains: %d; biases: %d; free parameters: %d\n', ...
-    nGain, 2 * numel(lasso.muscleNames), nGain + 2 * numel(lasso.muscleNames));
+    nGain, nBias, nGain + nBias);
 fprintf('Parameters within %.3g of a bound: %d\n', boundTol, nAtBound);
 fprintf('Mean full-data refit RMSE: %.6g\n', mean(fit.RMSE_refit_full));
 fprintf('=======================================================\n');

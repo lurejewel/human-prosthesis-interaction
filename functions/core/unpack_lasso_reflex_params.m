@@ -37,7 +37,9 @@ reflexParams.mask            = reflexTemplate.mask;
 
 if isfield(reflexParamMap, 'nGroups') && ~isempty(reflexParamMap.groups)
     % ======== GROUPED format ========
-    % Unpack one beta/bias per group, then expand to phases.
+    % Unpack one beta/bias per group, then expand to per-state cells with
+    % per-muscle routing (a muscle may read a different group in a given
+    % state than the other muscles do).
     nGroups = reflexParamMap.nGroups;
     groupBeta = cell(nGroups, 1);
     groupBias = cell(nGroups, 1);
@@ -50,21 +52,38 @@ if isfield(reflexParamMap, 'nGroups') && ~isempty(reflexParamMap.groups)
         betaMat(gm.betaLinIdx) = paramVec(gm.betaStart : gm.betaEnd);
         groupBeta{g} = betaMat;
 
-        % ---- reconstruct group bias ----
-        groupBias{g} = paramVec(gm.biasStart : gm.biasEnd)';  % 1×9
+        % ---- reconstruct group bias (only the muscles that use this group) --
+        biasVec = zeros(1, 9);
+        if isfield(gm, 'biasMuscleIdx') && ~isempty(gm.biasMuscleIdx)
+            biasVec(gm.biasMuscleIdx) = paramVec(gm.biasStart : gm.biasEnd)';
+        else
+            biasVec = paramVec(gm.biasStart : gm.biasEnd)';
+        end
+        groupBias{g} = biasVec;
     end
 
-    % ---- expand groups to per-phase cells ----
+    if isfield(reflexTemplate, 'groupOfMuscleState') && ...
+            ~isempty(reflexTemplate.groupOfMuscleState)
+        route = reflexTemplate.groupOfMuscleState;
+    else
+        route = repmat(reflexTemplate.groupOfPhase, 9, 1);
+    end
+
+    % ---- expand groups to per-state cells ----
     for p = 1:nPhases
-        g = reflexTemplate.groupOfPhase(p);
-        reflexParams.beta{p} = groupBeta{g};
-        reflexParams.bias{p} = groupBias{g};
+        betaP = zeros(20, 9);
+        biasP = zeros(1, 9);
+        for m = 1:9
+            g = route(m, p);
+            betaP(:, m) = groupBeta{g}(:, m);
+            biasP(m) = groupBias{g}(m);
+        end
 
         % ---- structural-zero enforcement ----
         maskMat = reflexTemplate.mask{p};
-        betaMat = reflexParams.beta{p};
-        betaMat(~maskMat) = 0;
-        reflexParams.beta{p} = betaMat;
+        betaP(~maskMat) = 0;
+        reflexParams.beta{p} = betaP;
+        reflexParams.bias{p} = biasP;
     end
 else
     % ======== LEGACY per-phase format ========

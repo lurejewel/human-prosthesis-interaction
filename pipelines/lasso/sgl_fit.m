@@ -1,11 +1,11 @@
-function [betaOrig, intercept, betaStd, stats] = sgl_fit(X, y, lambda1, lambda2, opts)
-%SGL_FIT Censored sparse-group-lasso regression via FISTA + backtracking.
-%   [betaOrig, intercept, betaStd, stats] = sgl_fit(X, y, lambda1, lambda2, opts)
+function [betaOrig, intercept, betaStd, stats] = sgl_fit(X, y, lambda2, opts)
+%SGL_FIT Censored weighted LASSO regression via FISTA + backtracking.
+%   [betaOrig, intercept, betaStd, stats] = sgl_fit(X, y, lambda2, opts)
 %   solves (Option 2 surrogate):
 %     min_{beta,b}
 %       0.5*|| y_U - (X_U*beta + b) ||_2^2
 %     + (rho/2)*|| (X_C*beta + b - c)_+ ||_2^2
-%     + lambda1*sum_g ||beta_g||_2 + lambda2*||beta||_1
+%     + ||lambda2 .* beta||_1
 %   where U = {i: y_i > c + tolCensor}, C = {i: y_i <= c + tolCensor},
 %   and (t)_+ = max(t,0) elementwise.
 %
@@ -21,16 +21,16 @@ function [betaOrig, intercept, betaStd, stats] = sgl_fit(X, y, lambda1, lambda2,
 %   - Outputs betaOrig, intercept are in the same feature scale as X.
 %   - betaStd equals betaOrig when no external standardization is applied.
 %
-%   Group structure is inferred from p = size(X,2), where p = 2*#mus + 8:
-%     group1: 1:#mus
-%     group2: #mus+1:2*#mus
-%     group3: 2*#mus+1:2*#mus+8
+%   Group indices for sparsity summary statistics only (no group penalty),
+%   inferred from p = size(X,2) = 2*#mus + 2:
+%     group1: 1:#mus (fiber length)
+%     group2: #mus+1:2*#mus (mtu force)
+%     group3: 2*#mus+1:2*#mus+2 (pelvis kinematics)
 %
 %   Inputs:
 %     X       - n x p predictor matrix
 %     y       - n x 1 response vector
-%     lambda1 - group-l2 penalty weight
-%     lambda2 - l1 penalty weight
+%     lambda2 - l1 penalty weight (nonnegative scalar or p-vector)
 %     opts    - optional struct:
 %               c             (default 0.01)
 %               rho           (default 100 if empty; larger = harder enforcement
@@ -57,7 +57,7 @@ function [betaOrig, intercept, betaStd, stats] = sgl_fit(X, y, lambda1, lambda2,
 %     betaStd   - p x 1 coefficients in internal optimization space
 %     stats     - optimization traces and metadata
 
-if nargin < 5
+if nargin < 4
     opts = struct();
 end
 opts = apply_default_opts(opts);
@@ -98,10 +98,6 @@ if ~isscalar(opts.interceptLower) || ~isscalar(opts.interceptUpper) || ...
 end
 hasBoxBounds = any(isfinite([betaLower; betaUpper; ...
     opts.interceptLower; opts.interceptUpper]));
-if lambda1 ~= 0 && hasBoxBounds
-    error('sgl_fit:BoundedGroupLasso', ...
-        'Box bounds currently require lambda1 = 0 so that the proximal step remains exact.');
-end
 
 groups = group_indices(p);
 
@@ -184,7 +180,7 @@ step = 1 / max(opts.L0, eps);                  % initial step size (inverse of L
 
 % Record objective at generation 0 (initial warm start point)
 smooth0 = compute_f_smooth(XU, yU, XC, c, rho, beta, b, wU, wC);
-obj0 = smooth0 + lambda1 * group_l2_sum(beta, groups) + sum(lambda2Vec .* abs(beta));
+obj0 = smooth0 + sum(lambda2Vec .* abs(beta));
 
 objHist = nan(opts.maxIter + 1, 1);
 relChangeHist = nan(opts.maxIter, 1);
@@ -202,12 +198,12 @@ iters = 0;
 % At each iteration:
 %   1. Compute gradient at extrapolated point (yBeta, yb)
 %   2. Backtrack to find a step size t satisfying descent condition
-%   3. Apply proximal operator for SGL regularization at scaled step
+%   3. Apply proximal operator for L1 regularization at scaled step
 %   4. Update extrapolation for momentum acceleration
 if opts.verbose
-    fprintf(['Starting censored SGL fit (FISTA): n=%d, p=%d, |U|=%d, |C|=%d, ' ...
-        'c=%.6g, rho=%.6g, lambda1=%.6g, lambda2=[%.6g, %.6g]\n'], ...
-        n, p, numel(Uidx), numel(Cidx), c, rho, lambda1, ...
+    fprintf(['Starting censored LASSO fit (FISTA): n=%d, p=%d, |U|=%d, |C|=%d, ' ...
+        'c=%.6g, rho=%.6g, lambda2=[%.6g, %.6g]\n'], ...
+        n, p, numel(Uidx), numel(Cidx), c, rho, ...
         min(lambda2Vec), max(lambda2Vec));
 end
 
@@ -222,8 +218,8 @@ for k = 1:opts.maxIter
     t = step;
     accepted = false;
     for bt = 1:200
-        % Proximal gradient step: prox_{SGL} applied to gradient descent direction
-        betaCand = prox_sgl(yBeta - t * gBeta, t, lambda1, lambda2Vec, groups, ...
+        % Proximal gradient step: prox_{L1} applied to gradient descent direction
+        betaCand = prox_lasso(yBeta - t * gBeta, t, lambda2Vec, ...
             betaLower, betaUpper);
         bCand = min(max(yb - t * gb, opts.interceptLower), opts.interceptUpper);
 
@@ -258,7 +254,7 @@ for k = 1:opts.maxIter
 
     smoothVal = fCand;
     % Compute full objective (smooth + nonsmooth penalties)
-    obj = compute_objective_total(XU, yU, XC, c, rho, beta, b, lambda1, lambda2Vec, groups, wU, wC);
+    obj = compute_objective_total(XU, yU, XC, c, rho, beta, b, lambda2Vec, wU, wC);
 
     iters = k;
     objHist(k + 1) = obj;
@@ -376,7 +372,6 @@ stats.Ccount = numel(Cidx);
 % Convergence info
 stats.converged = converged;
 stats.iters = iters;
-stats.lambda1 = lambda1;
 stats.lambda2 = lambda2;
 stats.betaLower = betaLower;
 stats.betaUpper = betaUpper;
@@ -387,7 +382,7 @@ stats.exitType = exitType;
 % The per-solve summary is diagnostics only: gate it behind opts.verbose so a
 % multi-seed ensemble (hundreds of lambda-path solves) does not flood the log.
 if opts.verbose
-    fprintf('\n===== CENSORED SGL FIT SUMMARY =====\n');
+    fprintf('\n===== CENSORED LASSO FIT SUMMARY =====\n');
     fprintf('Iterations: %d\n', iters);
     fprintf('Converged: %d\n', converged);
     fprintf('Stop reason: %s\n', exitType);
@@ -403,17 +398,17 @@ if opts.verbose
 end
 
 if opts.verbose
-    figure('Name', 'Censored SGL Objective History', 'Color', 'w');
+    figure('Name', 'Censored LASSO Objective History', 'Color', 'w');
     generations = 0:(numel(objHist) - 1);
     plot(generations, objHist, '-o', 'LineWidth', 1.25, 'MarkerSize', 4);
     xlabel('Generation');
     ylabel('Objective value');
-    title(['Censored Sparse Group Lasso Objective History of ', opts.muscleName], 'Interpreter','none');
+    title(['Censored Lasso Objective History of ', opts.muscleName], 'Interpreter','none');
     grid on;
 end
 
 % Quick sanity checks (manual):
-% 1) If C is empty (or rho=0), this reduces to squared-loss + intercept + SGL.
+% 1) If C is empty (or rho=0), this reduces to squared-loss + intercept + L1.
 % 2) stats.objHist should generally decrease with backtracking-enabled updates.
 
 % % test
@@ -484,7 +479,7 @@ end
 end
 
 function groups = group_indices(p)
-% Define group structure for sparse group lasso regularization.
+% Feature groups for sparsity summary statistics only (no group penalty).
 % Groups capture domain structure: muscle activations, post-activations, and other features.
 %
 % Input: p = size(X,2) = total number of features
@@ -546,52 +541,20 @@ pC = max(tC, 0);
 f = 0.5 * (rU.' * (wU .* rU)) + 0.5 * rho * (pC.' * (wC .* pC));
 end
 
-function obj = compute_objective_total(XU, yU, XC, c, rho, beta, b, lambda1, lambda2, groups, wU, wC)
-% Compute total objective: smooth part + SGL penalties (L1 + group-L2).
-%
-% Total objective:
-%   f(beta,b) + lambda1*sum_g ||beta_g||_2 + lambda2*||beta||_1
-% where f is the smooth part and penalties are the non-smooth regularization.
+function obj = compute_objective_total(XU, yU, XC, c, rho, beta, b, lambda2, wU, wC)
+% Compute total objective: smooth part + L1 penalty.
+%   f(beta,b) + sum_j lambda2_j*|beta_j|
 
 f = compute_f_smooth(XU, yU, XC, c, rho, beta, b, wU, wC);
-obj = f + lambda1 * group_l2_sum(beta, groups) + sum(lambda2(:) .* abs(beta));
+obj = f + sum(lambda2(:) .* abs(beta));
 end
 
-function s = group_l2_sum(beta, groups)
-% Compute sum of L2 norms of beta within each group: sum_g ||beta_g||_2.
-s = 0;
-for g = 1:numel(groups)
-    s = s + norm(beta(groups{g}), 2);
-end
-end
+function betaProx = prox_lasso(v, t, lambda2, betaLower, betaUpper)
+% Proximal operator for weighted L1 with box bounds:
+%   argmin_beta  0.5*||beta - v||^2 + t*sum_j lambda2_j*|beta_j|  s.t. lo <= beta <= hi
 
-function betaProx = prox_sgl(v, t, lambda1, lambda2, groups, betaLower, betaUpper)
-% Proximal operator for sparse group LASSO (SGL) regularization.
-%
-% Solves: argmin_beta  0.5*||beta - v||^2 + t*lambda1*sum_g||beta_g||_2 + t*lambda2*||beta||_1
-%
-% Algorithm (per-group soft-thresholding followed by group shrinkage):
-% For each group g with indices idx:
-%   1. Soft-threshold v(idx) by t*lambda2: u = soft_threshold(v(idx), t*lambda2)
-%   2. Compute group L2 norm: nu = ||u||_2
-%   3. Shrink by group penalty: shrink = max(1 - t*lambda1/nu, 0)
-%   4. Update: betaProx(idx) = shrink * u
-%
-% This implements the composition of L1 and group-L2 proximal operators.
-
-betaProx = zeros(size(v));
-for g = 1:numel(groups)
-    idx = groups{g};
-    u = soft_threshold(v(idx), t * lambda2(idx));
-    nu = norm(u, 2);
-    if nu == 0
-        betaProx(idx) = 0;
-    else
-        shrink = max(1 - (t * lambda1) / nu, 0);
-        betaProx(idx) = shrink * u;
-    end
-    betaProx(idx) = min(max(betaProx(idx), betaLower(idx)), betaUpper(idx));
-end
+u = soft_threshold(v, t * lambda2(:));
+betaProx = min(max(u, betaLower), betaUpper);
 end
 
 function y = soft_threshold(v, lam)

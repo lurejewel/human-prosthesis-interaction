@@ -269,7 +269,7 @@ try
     boundedOpts = struct('verbose', false, 'maxIter', 10000, ...
         'tol', 1e-10, 'L0', 10, 'betaLower', -2, 'betaUpper', 2, ...
         'interceptLower', -5, 'interceptUpper', 5);
-    [betaBounded, biasBounded] = sgl_fit(X, y, 0, 0, boundedOpts);
+    [betaBounded, biasBounded] = sgl_fit(X, y, 0, boundedOpts);
     assert(all(betaBounded <= 2 + 1e-8) && all(betaBounded >= -2 - 1e-8));
     assert(biasBounded <= 5 + 1e-8 && biasBounded >= -5 - 1e-8);
     assert(abs(betaBounded(1) - 2) < 1e-5);

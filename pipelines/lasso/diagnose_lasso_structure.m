@@ -165,10 +165,14 @@ for g = 1:nGroups
         'Controller beta for "%s" is %s, expected %dx%d.', ...
         lab, mat2str(size(grpBeta{g})), nFeat, nMus);
 end
-groupOfState = nan(1, max(stateT) + 1);
-for g = 1:nGroups
-    ph = fit.options.groupPhases{g};
-    groupOfState(ph + 1) = g;
+if isfield(lasso, 'muscleGroupAssign') && ~isempty(lasso.muscleGroupAssign)
+    groupAssign = logical(lasso.muscleGroupAssign);
+else
+    groupAssign = true(nMus, nGroups);
+end
+if ~isequal(size(groupAssign), [nMus, nGroups])
+    error('diagnose:badGroupAssign', ...
+        'muscleGroupAssign must be %d x %d.', nMus, nGroups);
 end
 % refit coefficients stored in fit must equal the controller's beta/bias
 maxDiffBeta = 0;
@@ -198,6 +202,7 @@ invRows = {};
 for g = 1:nGroups
     idx = grpMask{g} & valid;
     for m = 1:nMus
+        if ~groupAssign(m, g), continue; end
         fCol = find(strcmp(srcOf, fit.muscleNames{m}) & strcmp(typeOf, 'force'), 1);
         lCol = find(strcmp(srcOf, fit.muscleNames{m}) & strcmp(typeOf, 'length'), 1);
         a = act(idx, m); f = Xrec(idx, fCol); l = Xrec(idx, lCol);
@@ -285,6 +290,7 @@ for g = 1:nGroups
     lab = labels{g};
     Q = fit.penaltyMatrix{g};
     for m = 1:nMus
+        if ~groupAssign(m, g), continue; end
         for f = 1:nFeat
             bOLS = fit.beta_OLS.(lab)(f, m);
             wAdapt = fit.W.(lab)(f, m);
@@ -327,8 +333,13 @@ states = unique(stateT(valid))';
 for si = 1:numel(states)
     s = states(si);
     rows = (stateT == s) & valid;
-    g = groupOfState(s + 1);
     for m = 1:nMus
+        cand = find(groupAssign(m, :) & cellfun(@(ph) any(ph == s), fit.options.groupPhases));
+        if numel(cand) == 1
+            g = cand;
+        else
+            g = nan;
+        end
         y = fit.Y(rows, m); yp = fit.YPred_refit(rows, m); ww = w(rows);
         sse = sum(ww .* (y - yp).^2);
         if ~isnan(g)
@@ -440,6 +451,7 @@ bcRows = {};
 for g = 1:nGroups
     idx = grpMask{g} & valid;
     for m = 1:nMus
+        if ~groupAssign(m, g), continue; end
         fCol = find(strcmp(srcOf, fit.muscleNames{m}) & strcmp(typeOf, 'force'), 1);
         lCol = find(strcmp(srcOf, fit.muscleNames{m}) & strcmp(typeOf, 'length'), 1);
         y = fit.Y(idx, m); ww = w(idx);

@@ -82,12 +82,49 @@ if isfield(lasso, 'parameterBounds')
 end
 
 if useGrouped
+    % ---- per-muscle group usage (absent = every muscle uses every group) --
+    nMus = 9;
+    if isfield(lasso, 'muscleGroupAssign') && ~isempty(lasso.muscleGroupAssign)
+        groupAssign = logical(lasso.muscleGroupAssign);
+        if isfield(lasso, 'muscleGroupFallback') && ~isempty(lasso.muscleGroupFallback)
+            groupFallback = double(lasso.muscleGroupFallback);
+        else
+            groupFallback = zeros(nMus, nGroups);
+        end
+    else
+        groupAssign = true(nMus, nGroups);
+        groupFallback = zeros(nMus, nGroups);
+    end
+    if ~isequal(size(groupAssign), [nMus, nGroups]) || ...
+            ~isequal(size(groupFallback), [nMus, nGroups])
+        error('LASSO: muscleGroupAssign / muscleGroupFallback must be %d x %d.', ...
+            nMus, nGroups);
+    end
+
+    % groupOfPhase / reflexParamMap.phases are only unambiguous when the groups
+    % do not overlap.  Per-muscle routing covers any layout, but those legacy
+    % fields would silently point at the wrong group.
+    stateSeen = zeros(1, max(lasso.phaseIds) + 1);
+    for g = 1:nGroups
+        for ph = lasso.groups(g).phases
+            stateSeen(ph + 1) = stateSeen(ph + 1) + 1;
+        end
+    end
+    if any(stateSeen > 1)
+        error(['LASSO: groups overlap, so groupOfPhase / reflexParamMap.phases ', ...
+               'are ambiguous; use reflexTemplate.groupOfMuscleState instead.']);
+    end
+
     % ---- grouped format: expand group masks to per-phase masks ----
     reflexTemplate.mask = cell(nPhases, 1);
     reflexTemplate.groupOfPhase = zeros(1, nPhases);
     reflexTemplate.nGroups = nGroups;
     reflexTemplate.groupLabels = cell(1, nGroups);
     reflexTemplate.groupPhases = cell(1, nGroups);
+    reflexTemplate.groupAssign = groupAssign;
+    reflexTemplate.groupFallback = groupFallback;
+    % groupOfMuscleState(m, p): group read by muscle m in state phaseIds(p)
+    reflexTemplate.groupOfMuscleState = zeros(nMus, nPhases);
 
     for g = 1:nGroups
         grp = lasso.groups(g);
@@ -99,9 +136,28 @@ if useGrouped
             if isempty(phaseIdx)
                 error('Group %d phase %d not found in lasso.phaseIds.', g, ph);
             end
-            reflexTemplate.mask{phaseIdx} = grp.mask;
             reflexTemplate.groupOfPhase(phaseIdx) = g;
         end
+    end
+    % (muscle x state) routing: exactly one assigned group must contain the state
+    for p = 1:nPhases
+        st = lasso.phaseIds(p);
+        for m = 1:nMus
+            cand = find(groupAssign(m, :) & arrayfun( ...
+                @(gg) any(lasso.groups(gg).phases == st), 1:nGroups));
+            if numel(cand) ~= 1
+                error('LASSO: muscle %d state %g maps to %d assigned groups.', ...
+                    m, st, numel(cand));
+            end
+            reflexTemplate.groupOfMuscleState(m, p) = cand;
+        end
+    end
+    for p = 1:nPhases
+        maskP = false(20, nMus);
+        for m = 1:nMus
+            maskP(:, m) = lasso.groups(reflexTemplate.groupOfMuscleState(m, p)).mask(:, m);
+        end
+        reflexTemplate.mask{p} = maskP;
     end
 else
     % ---- legacy format ----
@@ -181,22 +237,26 @@ if useGrouped
 
         betaLinIdx = find(maskMat);
         nBeta = numel(betaLinIdx);
+        biasMuscleIdx = find(groupAssign(:, g));
+        nBiasG = numel(biasMuscleIdx);
 
         betaStart = numel(initPara) + 1;
         betaEnd   = betaStart + nBeta - 1;
         biasStart = betaEnd + 1;
-        biasEnd   = biasStart + 8;   % 9 bias values
+        biasEnd   = biasStart + nBiasG - 1;
 
-        initPara = [initPara; betaMat(betaLinIdx); biasVec(:)];  %#ok<AGROW>
+        biasSel = biasVec(biasMuscleIdx);
+        initPara = [initPara; betaMat(betaLinIdx); biasSel(:)];  %#ok<AGROW>
 
-        reflexParamMap.groups(g).label      = grp.label;
-        reflexParamMap.groups(g).phases     = grp.phases;
-        reflexParamMap.groups(g).betaLinIdx = betaLinIdx;
-        reflexParamMap.groups(g).nBeta      = nBeta;
-        reflexParamMap.groups(g).betaStart  = betaStart;
-        reflexParamMap.groups(g).betaEnd    = betaEnd;
-        reflexParamMap.groups(g).biasStart  = biasStart;
-        reflexParamMap.groups(g).biasEnd    = biasEnd;
+        reflexParamMap.groups(g).label         = grp.label;
+        reflexParamMap.groups(g).phases        = grp.phases;
+        reflexParamMap.groups(g).betaLinIdx    = betaLinIdx;
+        reflexParamMap.groups(g).nBeta         = nBeta;
+        reflexParamMap.groups(g).betaStart     = betaStart;
+        reflexParamMap.groups(g).betaEnd       = betaEnd;
+        reflexParamMap.groups(g).biasMuscleIdx = biasMuscleIdx;
+        reflexParamMap.groups(g).biasStart     = biasStart;
+        reflexParamMap.groups(g).biasEnd       = biasEnd;
     end
 
     % ---- also build per-phase map (for backward compatibility) ----
@@ -264,8 +324,9 @@ if useGrouped
         nGroups, nPhases, reflexParamMap.totalLen);
     for g = 1:nGroups
         gm = reflexParamMap.groups(g);
-        fprintf('  Group %d (%s): phases [%s], %d non-zero beta entries, 9 bias entries\n', ...
-            g, gm.label, strjoin(string(gm.phases), ', '), gm.nBeta);
+        fprintf('  Group %d (%s): phases [%s], %d non-zero beta entries, %d bias entries\n', ...
+            g, gm.label, strjoin(string(gm.phases), ', '), gm.nBeta, ...
+            numel(gm.biasMuscleIdx));
     end
 else
     fprintf('[LASSO controller] %d phases loaded, %d total optimizable parameters.\n', ...

@@ -97,38 +97,55 @@ if opts.verbose
 end
 
 %% ===== STEP 1b: SHARED FEATURE MATRIX + TARGETS ==========================
-% extractStoMuscleFeatures reads the target excitation, the 9 same-side
-% lcEN/fATN columns and the 8 pelvis/joint kinematics columns.  Every muscle
-% must share the exact same design matrix; a mismatch means the .sto is
-% misaligned, and failing loudly is safer than silently using the wrong
-% features.
-[yAllBase, XAll, featureToIndexMap, phase] = ...
-    extractStoMuscleFeatures(stoFilePath, muscleNames{1});
+% Open the .sto once.  Feature/state columns and label selection replicate
+% extractStoMuscleFeatures(..., '_r') exactly; each muscle then only reads its
+% own excitation column instead of re-parsing and re-reading X 9 times.
+table = org.opensim.modeling.TimeSeriesTable(stoFilePath);
+numRows = table.getNumRows();
+labels = stoStringVectorToCell(table.getColumnLabels());
+sideSuffix = '_r';
+stateLabel = 'leg1_r.state';
+
+state = readStoColumn(table, stateLabel, numRows);
+if any(state < 0 | state > 4)
+    error('load_lasso_design_matrices:BadStateRange', ...
+        'Gait state column %s contains values outside [0, 4].', stateLabel);
+end
+fiberLabels = labels(endsWith(labels, [sideSuffix, '.fiber_length_norm']));
+forceLabels = labels(endsWith(labels, [sideSuffix, '.mtu_force_norm']));
+if isempty(fiberLabels) || isempty(forceLabels)
+    error('load_lasso_design_matrices:MissingFeatures', ...
+        'Missing fiber_length_norm / mtu_force_norm columns in %s.', stoFilePath);
+end
+pelvisLabel = 'pelvis_tilt';
+pelvisULabel = 'pelvis_tilt_u';
+if ~any(strcmp(labels, pelvisLabel)) || ~any(strcmp(labels, pelvisULabel))
+    error('load_lasso_design_matrices:MissingPelvis', ...
+        'pelvis_tilt / pelvis_tilt_u not found in %s.', stoFilePath);
+end
+
+featureLabels = [fiberLabels, forceLabels, {pelvisLabel, pelvisULabel}];
+numFeatures = numel(featureLabels);
+XAll = zeros(numRows, numFeatures);
+for i = 1:numFeatures
+    XAll(:, i) = readStoColumn(table, featureLabels{i}, numRows);
+end
+featureToIndexMap = containers.Map(featureLabels, num2cell(1:numFeatures));
+
+isStance = state >= 0 & state <= 1;
+isSwing = state >= 2 & state <= 4;
+phase = struct('stateLabel', stateLabel, 'state', state, ...
+    'stanceIdx', find(isStance), 'swingIdx', find(isSwing));
+
+yAllBase = readStoColumn(table, [muscleNames{1} '.excitation'], numRows);
 [yBase, X] = preprocessExcitationAndFeatures(yAllBase, XAll, ...
     delaySteps, opts.excitationThreshold);
-
 Y = zeros(numel(yBase), numTargets);
 Y(:, 1) = yBase;
 for m = 2:numTargets
-    [yAllM, XAllM, featureToIndexMapM, ~] = ...
-        extractStoMuscleFeatures(stoFilePath, muscleNames{m});
-    if ~isequal(size(XAllM), size(XAll)) || max(abs(XAllM(:) - XAll(:))) > 1e-12
-        error('load_lasso_design_matrices:FeatureMismatch', ...
-            'Feature matrix for %s is not identical to base muscle %s.', ...
-            muscleNames{m}, muscleNames{1});
-    end
-    if ~isequal(sort(keys(featureToIndexMapM)), sort(keys(featureToIndexMap)))
-        error('load_lasso_design_matrices:FeatureMapMismatch', ...
-            'Feature map for %s differs from base muscle %s.', ...
-            muscleNames{m}, muscleNames{1});
-    end
-    [yM, XM] = preprocessExcitationAndFeatures(yAllM, XAllM, ...
+    yAllM = readStoColumn(table, [muscleNames{m} '.excitation'], numRows);
+    yM = preprocessExcitationAndFeatures(yAllM, XAll, ...
         delaySteps, opts.excitationThreshold);
-    if ~isequal(size(XM), size(X)) || max(abs(XM(:) - X(:))) > 1e-12
-        error('load_lasso_design_matrices:PreprocessMismatch', ...
-            'Preprocessed feature matrix for %s differs from base muscle %s.', ...
-            muscleNames{m}, muscleNames{1});
-    end
     Y(:, m) = yM;
 end
 
@@ -230,12 +247,43 @@ D.nRawSamples   = numel(yAllBase);
 D.p             = p;
 D.nMus          = nMus;
 D.delaySteps    = delaySteps;
+% Gait state of the TARGET frame of every design row (row j targets raw frame
+% j + delaySteps).  Lets the fitter build arbitrary per-muscle group layouts
+% instead of the fixed stance/swing split.
+rawState = double(phase.state(:));
+D.stateTarget = rawState((delaySteps + 1):end);
+assert(numel(D.stateTarget) == nSamples, ...
+    'load_lasso_design_matrices:badStateTarget', ...
+    'stateTarget has %d entries, expected %d.', numel(D.stateTarget), nSamples);
 
 if opts.verbose
     fprintf('[LASSO] design matrix: %d samples x %d features, %d targets\n', ...
         D.nSamples, D.p, D.nMus);
     fprintf('[LASSO] stance n=%d, swing n=%d, valid weight sum=%.1f\n', ...
         numel(stanceIdx), numel(swingIdx), sum(wAll));
+end
+end
+
+%% ========================================================================
+% Local helpers for single-pass OpenSim table reads.
+% ========================================================================
+function data = readStoColumn(table, label, numRows)
+try
+    colVec = table.getDependentColumn(label);
+catch
+    error('load_lasso_design_matrices:ColumnNotFound', ...
+        'Column not found in .sto file: %s', label);
+end
+data = zeros(numRows, 1);
+for i = 1:numRows
+    data(i) = colVec.get(i - 1);
+end
+end
+
+function labels = stoStringVectorToCell(stdVec)
+labels = cell(1, stdVec.size());
+for i = 1:stdVec.size()
+    labels{i} = char(stdVec.get(i - 1));
 end
 end
 

@@ -47,6 +47,11 @@ opts.fitOptions = fitOpts;
 K = opts.nSeeds;
 nGroups = numel(fitOpts.groupPhases);
 muscleNames = D.muscleNames;
+if isfield(fitOpts, 'muscleGroupAssign') && ~isempty(fitOpts.muscleGroupAssign)
+    groupAssign = logical(fitOpts.muscleGroupAssign);
+else
+    groupAssign = true(numel(muscleNames), nGroups);
+end
 t0 = tic;
 
 if opts.verbose
@@ -54,8 +59,16 @@ if opts.verbose
     fprintf('  seeds        : %d (baseSeed=%d, %s)\n', K, opts.baseSeed, opts.resampleMode);
     fprintf('  consensus    : %s (piThreshold=%.2f, tieBreak=%s)\n', ...
         opts.consensusRule, opts.piThreshold, opts.tieBreak);
-    fprintf('  data         : %d samples (stance %d / swing %d), %d muscles\n', ...
-        D.nSamples, numel(D.phaseIdxMap.stance), numel(D.phaseIdxMap.swing), numel(muscleNames));
+    if isfield(D, 'stateTarget') && ~isempty(D.stateTarget)
+        grpCounts = arrayfun(@(g) nnz(ismember(D.stateTarget(:), fitOpts.groupPhases{g})), ...
+            1:nGroups);
+        fprintf('  data         : %d samples (%s), %d muscles\n', D.nSamples, ...
+            strjoin(arrayfun(@(g) sprintf('%s %d', fitOpts.groupLabels{g}, grpCounts(g)), ...
+            1:nGroups, 'UniformOutput', false), ' / '), numel(muscleNames));
+    else
+        fprintf('  data         : %d samples (stance %d / swing %d), %d muscles\n', ...
+            D.nSamples, numel(D.phaseIdxMap.stance), numel(D.phaseIdxMap.swing), numel(muscleNames));
+    end
 end
 
 %% ===== EXISTING REPLICATES (RESUME) =====================================
@@ -90,8 +103,6 @@ todo = todo(:).';
 
 %% ===== REPLICATE LOOP ===================================================
 if ~isempty(todo)
-    res = cell(numel(todo), 1);
-
     usePar = opts.useParallel && numel(todo) > 1;
     if usePar
         pool = gcp('nocreate');
@@ -107,35 +118,56 @@ if ~isempty(todo)
         end
     end
 
-    if usePar
-        if opts.verbose
-            fprintf('[stability] running %d replicates on a parallel pool ...\n', numel(todo));
+    if opts.verbose
+        if usePar
+            fprintf('[stability] running %d replicates on a parallel pool (batch size %d) ...\n', ...
+                numel(todo), opts.checkpointBatchSize);
         end
-        parfor ii = 1:numel(todo)
-            res{ii} = lasso_stability_one_replicate(D, todo(ii), opts);
+    end
+
+    batchSz = opts.checkpointBatchSize;
+    nBatches = ceil(numel(todo) / batchSz);
+    doneCount = nnz(completed);
+    for bi = 1:nBatches
+        i0 = (bi - 1) * batchSz + 1;
+        i1 = min(numel(todo), bi * batchSz);
+        bTodo = todo(i0:i1);
+        res = cell(numel(bTodo), 1);
+
+        if usePar
+            parfor ii = 1:numel(bTodo)
+                res{ii} = lasso_stability_one_replicate(D, bTodo(ii), opts);
+            end
+        else
+            for ii = 1:numel(bTodo)
+                res{ii} = lasso_stability_one_replicate(D, bTodo(ii), opts);
+            end
         end
-    else
-        for ii = 1:numel(todo)
-            res{ii} = lasso_stability_one_replicate(D, todo(ii), opts);
-            if opts.verbose
+
+        for ii = 1:numel(bTodo)
+            kk = bTodo(ii);
+            rep(kk) = res{ii};
+            completed(kk) = true;
+            if opts.verbose && ~usePar
                 rr = res{ii};
                 fprintf('[stability] %2d/%2d (seed %d) %s | stance nnz=%d swing nnz=%d | %.1f s\n', ...
-                    ii, numel(todo), rr.seed, ternary(rr.ok, 'ok  ', 'FAIL'), ...
+                    kk, K, rr.seed, ternary(rr.ok, 'ok  ', 'FAIL'), ...
                     local_nnz(rr, 1), local_nnz(rr, 2), rr.tElapsed);
             end
         end
-    end
+        doneCount = doneCount + numel(bTodo);
 
-    for ii = 1:numel(todo)
-        rep(todo(ii)) = res{ii};
+        if opts.saveResults
+            ensure_dir(opts.checkpointFile);
+            nSeeds = K; baseSeed = opts.baseSeed; timestamp = char(datetime); %#ok<NASGU>
+            save(opts.checkpointFile, 'rep', 'completed', 'nSeeds', 'baseSeed', 'timestamp');
+        end
+        if opts.verbose && usePar
+            fprintf('[stability] %d/%d replicates done (%s)%s\n', ...
+                doneCount, K, char(datetime), ternary(opts.saveResults, ', checkpoint saved', ''));
+        end
     end
     completed = true(K, 1);
-
-    if opts.saveResults
-        ensure_dir(opts.checkpointFile);
-        nSeeds = K; baseSeed = opts.baseSeed; timestamp = char(datetime);
-        save(opts.checkpointFile, 'rep', 'completed', 'nSeeds', 'baseSeed', 'timestamp');
-    end
 end
 
 %% ===== ASSEMBLE MASKS / VALIDITY ========================================
@@ -235,7 +267,9 @@ if opts.computeReferenceFit
         ./ max(fitReference.RMSE_refit_full(:).', eps);
     referenceTotalLen = 0;
     for g = 1:nGroups
-        referenceTotalLen = referenceTotalLen + nnz(lassoReference.groups(g).mask) + 9;
+        usedCols = groupAssign(:, g);
+        referenceTotalLen = referenceTotalLen + ...
+            nnz(lassoReference.groups(g).mask(:, usedCols)) + nnz(usedCols);
     end
     if mean(rmseDelta) > opts.maxRMSEIncrease
         msg = sprintf(['frozen-mask refit RMSE is %.1f%% above the full-data fit ' ...
@@ -253,7 +287,8 @@ totalLen = 0;
 for g = 1:nGroups
     v = double(C.mask{g}(:));
     maskSignature(g) = mod(sum(v .* (1:numel(v)).'), 4294967296);
-    totalLen = totalLen + nnz(C.mask{g}) + 9;
+    usedCols = groupAssign(:, g);
+    totalLen = totalLen + nnz(C.mask{g}(:, usedCols)) + nnz(usedCols);
 end
 
 lassoFinal = attach_identification(lassoFinal, opts, C, maskSignature, ...

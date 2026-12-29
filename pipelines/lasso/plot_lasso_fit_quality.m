@@ -50,6 +50,15 @@ ds = ds.ds;
 Y = fit.Y;
 YP = fit.YPred_refit;
 stanceMask = fit.phase.stanceMask;
+liftoffMask = [];
+if isfield(fit.phase, 'liftoffMask')
+    liftoffMask = fit.phase.liftoffMask;
+end
+if isempty(liftoffMask)
+    bgLegend = 'bg yellow = stance, blue = swing';
+else
+    bgLegend = 'bg yellow = stance, green = liftoff, blue = swing';
+end
 nY = size(Y, 1);
 delaySteps = fit.options.delaySteps;
 t = ds.time(:);
@@ -89,22 +98,22 @@ end
 %% ---- Figure 1: full record ---------------------------------------------
 fig = figure('Name', 'LASSO fit quality (full record)', 'Color', 'w', ...
     'Position', [40 40 1500 900]);
-draw_grid(tFit, Y, YP, YP70, muscles, R.totalLen, len70, [tFit(1) tFit(end)], stanceMask);
-sgtitle(sprintf('Measured vs predicted excitation, full 30 s (black = measured, %d vs %d parameters; bg yellow = stance, blue = swing)', ...
-    R.totalLen, len70), 'FontSize', 11);
+draw_grid(tFit, Y, YP, YP70, muscles, R.totalLen, len70, [tFit(1) tFit(end)], stanceMask, liftoffMask);
+sgtitle(sprintf('Measured vs predicted excitation, full 30 s (black = measured, %d vs %d parameters; %s)', ...
+    R.totalLen, len70, bgLegend), 'FontSize', 11);
 f1 = fullfile(outDir, ['lasso_fit_quality' sfx '.png']);
 save_fig(fig, f1);
 
 %% ---- Figure 2: 3 s zoom -------------------------------------------------
 fig = figure('Name', 'LASSO fit quality (zoom)', 'Color', 'w', ...
     'Position', [40 40 1500 900]);
-draw_grid(tFit, Y, YP, YP70, muscles, R.totalLen, len70, zoomWin, stanceMask);
+draw_grid(tFit, Y, YP, YP70, muscles, R.totalLen, len70, zoomWin, stanceMask, liftoffMask);
 if isempty(YP70)
-    sgtitle(sprintf('Zoom %.1f-%.1f s: one gait cycle structure (black = measured, %d parameters; bg yellow = stance, blue = swing)', ...
-        zoomWin(1), zoomWin(2), R.totalLen), 'FontSize', 11);
+    sgtitle(sprintf('Zoom %.1f-%.1f s: one gait cycle structure (black = measured, %d parameters; %s)', ...
+        zoomWin(1), zoomWin(2), R.totalLen, bgLegend), 'FontSize', 11);
 else
-    sgtitle(sprintf('Zoom %.1f-%.1f s: one gait cycle structure (black = measured, %d vs %d parameters; bg yellow = stance, blue = swing)', ...
-        zoomWin(1), zoomWin(2), R.totalLen, len70), 'FontSize', 11);
+    sgtitle(sprintf('Zoom %.1f-%.1f s: one gait cycle structure (black = measured, %d vs %d parameters; %s)', ...
+        zoomWin(1), zoomWin(2), R.totalLen, len70, bgLegend), 'FontSize', 11);
 end
 f2 = fullfile(outDir, ['lasso_fit_quality_zoom' sfx '.png']);
 save_fig(fig, f2);
@@ -138,7 +147,7 @@ fprintf('[fit-quality] wrote:\n  %s\n  %s\n  %s\n', f1, f2, f3);
 end
 
 %% ========================================================================
-function draw_grid(tFit, Y, YP, YP70, muscles, len1, len70, xl, stanceMask)
+function draw_grid(tFit, Y, YP, YP70, muscles, len1, len70, xl, stanceMask, liftoffMask)
 % 在线控制器把 excitation 饱和到 1，离线预测表达式只有 max(latent,c) 没有上界。
 % 这里统一裁剪后再画图并算指标，否则标题里的 RMSE/R^2 描述的是一条画不出来的曲线。
 YP = min(YP, 1);
@@ -151,8 +160,13 @@ for m = 1:nMus
     hold on; grid on;
     ylim([0 1.05]);
     if ~isempty(stanceMask)
-        shade_phase(tFit, stanceMask, [1.00 0.98 0.84]);   % very pale yellow
-        shade_phase(tFit, ~stanceMask, [0.87 0.94 1.00]);  % very pale blue
+        shade_phase(tFit, stanceMask, [1.00 0.98 0.84]);   % very pale yellow = stance
+        if ~isempty(liftoffMask)
+            shade_phase(tFit, liftoffMask, [0.88 0.97 0.88]);                % very pale green = liftoff
+            shade_phase(tFit, ~stanceMask & ~liftoffMask, [0.87 0.94 1.00]); % very pale blue = swing
+        else
+            shade_phase(tFit, ~stanceMask, [0.87 0.94 1.00]);                % very pale blue = swing (+liftoff)
+        end
     end
     hY = plot(tFit, Y(:, m), 'k-', 'LineWidth', 1.2);
     hP = plot(tFit, YP(:, m), '-', 'Color', [0.85 0.33 0.10], 'LineWidth', 1.1);

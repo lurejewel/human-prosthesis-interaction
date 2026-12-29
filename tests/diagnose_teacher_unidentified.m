@@ -114,8 +114,8 @@ fprintf('\n=== lambda 网格 ===\n');
 lpc = fit.lambdaPathConfig;
 fprintf('nLambda=%d, lambdaMinRatio=%g, selectionMode=%s, minSupport=%d\n', ...
     lpc.nLambda, lpc.lambdaMinRatio, lpc.selectionMode, lpc.minSupport);
-fprintf('gamma=%g, epsilonOLS=%g, lambda1=%g (lambda1=0 即无 group 惩罚)\n', ...
-    fit.options.gamma, fit.options.epsilonOLS, fit.options.lambda1);
+fprintf('gamma=%g, epsilonOLS=%g\n', ...
+    fit.options.gamma, fit.options.epsilonOLS);
 for g = 1:2
     for m = 1:nMus
         path = fit.LambdaPath.(phaseNames{g}){m};

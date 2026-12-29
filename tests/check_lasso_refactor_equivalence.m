@@ -78,9 +78,11 @@ switch lower(mode)
         fprintf('new run: %.1f s\n', elapsed);
         if isempty(fails)
             fprintf('RESULT: PASS - masks/beta/bias/RMSE/support/selectedIdx identical (tol 1e-12)\n');
-            fprintf('masks: stance nnz=%d, swing nnz=%d, total params=%d\n', ...
-                nnz(lasso2.groups(1).mask), nnz(lasso2.groups(2).mask), ...
-                nnz(lasso2.groups(1).mask) + 9 + nnz(lasso2.groups(2).mask) + 9);
+            nG2 = numel(lasso2.groups);
+            fprintf('masks: %s; total params=%d\n', ...
+                strjoin(arrayfun(@(g) sprintf('%s nnz=%d', lasso2.groups(g).label, ...
+                nnz(lasso2.groups(g).mask)), 1:nG2, 'UniformOutput', false), ', '), ...
+                sum(arrayfun(@(g) nnz(lasso2.groups(g).mask), 1:nG2)) + 9 * nG2);
             ok = true;
         else
             fprintf('RESULT: FAIL\n  %s\n', fails{:});
@@ -103,7 +105,6 @@ options = struct();
 options.gamma            = 1;
 options.epsilonOLS       = 1e-8;
 options.nzTol            = 1e-5;
-options.lambda1          = 0;
 options.c                = 0.01;
 options.rho              = 50;
 options.delaySteps       = 1;
@@ -145,7 +146,7 @@ if d > tol
     fails{end + 1} = sprintf('RMSE_refit_full maxdiff %.3g', d);
 end
 
-for ph = {'stance', 'swing'}
+for ph = {lassoA.groups.label}
     d = max(abs(fitA.RMSE_refit.(ph{1})(:) - fitB.RMSE_refit.(ph{1})(:)));
     if d > tol
         fails{end + 1} = sprintf('RMSE_refit.%s maxdiff %.3g', ph{1}, d); %#ok<AGROW>

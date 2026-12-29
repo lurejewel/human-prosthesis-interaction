@@ -69,7 +69,6 @@ fitOptions = struct();
 fitOptions.gamma            = 1;
 fitOptions.epsilonOLS       = 1e-8;
 fitOptions.nzTol            = 1e-5;
-fitOptions.lambda1          = 0;
 fitOptions.c                = 0.01;   % must match cleanOpts.floor
 fitOptions.rho              = 50;
 fitOptions.delaySteps       = 1;      % 10 ms at the 100 Hz LASSO grid
@@ -78,8 +77,14 @@ fitOptions.robustInitIter   = 2;
 fitOptions.robustIter       = 2;
 fitOptions.huberDeltaFactor = 1.345;
 fitOptions.source           = 'MocoInverse';
-fitOptions.groupLabels      = {'stance', 'swing'};
-fitOptions.groupPhases      = {[0 1], [2 3 4]};
+% Keep the grouping and the batch-1 settings in sync with
+% identify_lasso_controller.m, otherwise the stability path would silently
+% identify a different (2-group, unconstrained) structure.
+fitOptions.groupLabels      = {'stance', 'liftoff', 'swing'};
+fitOptions.groupPhases      = {[0 1], [2], [3 4]};
+fitOptions.adaptiveWeightClip = [0.5 2];
+fitOptions.ridgeInit          = 0.1;
+fitOptions.selfLengthNonneg   = true;
 fitOptions.lambdaPathConfig = struct( ...
     'nLambda', 60, ...
     'lambdaMinRatio', 1e-4, ...
@@ -160,6 +165,31 @@ S = load(datasetMat, 'ds');
 ds = S.ds;
 fitOptions.sampleWeight  = ds.sampleWeight(:);
 fitOptions.preprocessing = ds.meta;
+
+% ---- production priors (same Q and assignment as identify_lasso_controller) --
+nMusclesPerSide = numel(ds.muscleNames) / 2;
+nFeatures = 2 * nMusclesPerSide + 2;
+Q = 50 * ones(nFeatures, nMusclesPerSide);         % cross-muscle length feedback
+jointsFirst = 2 * nMusclesPerSide + 1;
+for m = 1:nMusclesPerSide
+    Q(m, m) = 1;                     % self length feedback
+    Q(m + nMusclesPerSide, m) = 10;  % self force feedback
+    Q(jointsFirst:end, m) = 10;
+end
+priorMuscleNames = ds.muscleNames(1:nMusclesPerSide);
+hipMuscles = find(ismember(priorMuscleNames, ...
+    {'hamstrings_r', 'glut_max_r', 'iliopsoas_r', 'rect_fem_r'}));
+Q(jointsFirst:end, hipMuscles) = 2;
+forceRows = (nMusclesPerSide + 1):(2 * nMusclesPerSide);
+forceBlock = Q(forceRows, :);
+selfMask = false(nMusclesPerSide, nMusclesPerSide);
+selfMask(1:nMusclesPerSide + 1:end) = true;
+forceBlock(~selfMask) = 50;          % cross-muscle force feedback
+Q(forceRows, :) = forceBlock;
+fitOptions.penaltyMatrix = Q;
+fitOptions.muscleGroupAssign = true(nMusclesPerSide, numel(fitOptions.groupLabels));
+fitOptions.muscleGroupFallback = [];
+
 options.fitOptions       = fitOptions;
 
 fprintf('[input] dataset   : %s\n', datasetSto);
@@ -187,17 +217,30 @@ for g = 1:numel(C.mask)
         lasso.identification.groupLabels{g}, nnz(C.mask{g}), C.nElem, ...
         median(C.supportSizes{g}), C.nStableOn(g));
 end
-fprintf('\n  %-12s %8s %8s %8s\n', 'muscle', 'stance', 'swing', 'total');
-totalNnz = 0;
-for m = 1:numel(muscleNames)
-    n1 = nnz(C.mask{1}(:, m));
-    n2 = nnz(C.mask{2}(:, m));
-    totalNnz = totalNnz + n1 + n2;
-    fprintf('  %-12s %8d %8d %8d\n', muscleNames{m}, n1, n2, n1 + n2);
+nGrp = numel(C.mask);
+gLabels = lasso.identification.groupLabels;
+fprintf('\n  %-12s', 'muscle');
+for g = 1:nGrp
+    fprintf(' %10s', gLabels{g});
 end
-fprintf('  %-12s %8d %8d %8d\n', '(total)', ...
-    nnz(C.mask{1}), nnz(C.mask{2}), totalNnz);
-fprintf('\n  CMA-ES vector length = %d  (nnz_stance + 9 + nnz_swing + 9)\n', ...
+fprintf(' %8s\n', 'total');
+totalNnz = 0;
+groupTotals = zeros(1, nGrp);
+for m = 1:numel(muscleNames)
+    row = zeros(1, nGrp);
+    for g = 1:nGrp
+        row(g) = nnz(C.mask{g}(:, m));
+    end
+    groupTotals = groupTotals + row;
+    totalNnz = totalNnz + sum(row);
+    fprintf('  %-12s', muscleNames{m});
+    fprintf(' %10d', row);
+    fprintf(' %8d\n', sum(row));
+end
+fprintf('  %-12s', '(total)');
+fprintf(' %10d', groupTotals);
+fprintf(' %8d\n', totalNnz);
+fprintf('\n  CMA-ES vector length = %d  (sum of group nnz + 9 biases per used group)\n', ...
     R.totalLen);
 fprintf('  elapsed = %.1f s (%.1f min)\n', elapsed, elapsed / 60);
 

@@ -98,11 +98,58 @@ if any(~isfinite(wAll)) || any(wAll < 0)
         'D.w must be finite and nonnegative.');
 end
 
-phaseNames = {'stance', 'swing'};
-for i = 1:numel(phaseNames)
-    if ~isfield(D.phaseIdxMap, phaseNames{i})
-        error('fit_adaptive_lasso_core:MissingPhase', ...
-            'D.phaseIdxMap.%s is required.', phaseNames{i});
+phaseNames = opts.groupLabels(:);
+if numel(phaseNames) ~= numel(opts.groupPhases)
+    error('fit_adaptive_lasso_core:BadGroups', ...
+        'groupLabels (%d) and groupPhases (%d) must have the same length.', ...
+        numel(phaseNames), numel(opts.groupPhases));
+end
+
+% ---- per-muscle group usage -------------------------------------------
+% A muscle only uses the groups it is assigned to, and its assigned groups
+% must cover every gait state exactly once, so each (muscle, state) resolves
+% to exactly one group.  Groups themselves may overlap (e.g. a
+% "swing + liftoff" group for the muscles that do not separate liftoff).
+if isempty(opts.muscleGroupAssign)
+    muscleGroupAssign = true(numTargets, numel(phaseNames));
+else
+    muscleGroupAssign = logical(opts.muscleGroupAssign);
+    if ~isequal(size(muscleGroupAssign), [numTargets, numel(phaseNames)])
+        error('fit_adaptive_lasso_core:BadGroupAssign', ...
+            'muscleGroupAssign must be %d x %d.', numTargets, numel(phaseNames));
+    end
+end
+muscleGroupFallback = zeros(numTargets, numel(phaseNames));  % format compatibility only
+stateUniverse = unique([opts.groupPhases{:}]);
+for m = 1:numTargets
+    coverCount = zeros(size(stateUniverse));
+    for g = 1:numel(phaseNames)
+        if ~muscleGroupAssign(m, g), continue; end
+        coverCount = coverCount + ismember(stateUniverse, opts.groupPhases{g});
+    end
+    if any(coverCount ~= 1)
+        error('fit_adaptive_lasso_core:BadGroupCoverage', ...
+            ['Muscle %s: its assigned groups must cover every state exactly ', ...
+             'once (coverage = %s for states %s).'], muscleNames{m}, ...
+            mat2str(coverCount), mat2str(stateUniverse));
+    end
+end
+
+% ---- self-length feature index (non-negativity constraint) -------------
+selfLengthIdx = zeros(numTargets, 1);
+if opts.selfLengthNonneg
+    if ~isfield(D, 'featureNames') || isempty(D.featureNames)
+        error('fit_adaptive_lasso_core:NoFeatureNames', ...
+            'selfLengthNonneg requires D.featureNames.');
+    end
+    for m = 1:numTargets
+        nm = [muscleNames{m} '.fiber_length_norm'];
+        idxSelf = find(strcmp(D.featureNames(:), nm), 1);
+        if isempty(idxSelf)
+            error('fit_adaptive_lasso_core:NoSelfLengthFeature', ...
+                'Feature "%s" not found in D.featureNames.', nm);
+        end
+        selfLengthIdx(m) = idxSelf;
     end
 end
 
@@ -153,13 +200,10 @@ end
 gamma = opts.gamma;
 epsilon_ols = opts.epsilonOLS;
 nzTol = opts.nzTol;
-lambda1 = opts.lambda1;
 lambdaPathConfig = opts.lambdaPathConfig;
 c = opts.c;
 rho = opts.rho;
-
-assert(lambda1 == 0, ...
-    'Adaptive LASSO column-scaling only adapts L1 penalty. lambda1 must be 0.');
+useFast = strcmp(opts.solverBackend, 'fast');
 
 %% ===== STEP 2: OPTIMIZATION SETTINGS ====================================
 optsCommon = struct();
@@ -180,25 +224,58 @@ optsCommon.fixedBeta = [];
 % (so row j is grouped by state(j+delaySteps), matching the reference
 % controller) and dropped out-of-range samples.  Here we only rebuild the
 % boolean masks and check that the two groups stay disjoint.
-stanceIdx = D.phaseIdxMap.stance(:);
-swingIdx  = D.phaseIdxMap.swing(:);
-if any(stanceIdx < 1 | stanceIdx > nSamples) || ...
-        any(swingIdx < 1 | swingIdx > nSamples)
-    error('fit_adaptive_lasso_core:BadPhaseIndex', ...
-        'Phase indices must lie in [1, %d].', nSamples);
+grpIdx  = cell(numel(phaseNames), 1);
+grpMask = cell(numel(phaseNames), 1);
+if isfield(D, 'stateTarget') && ~isempty(D.stateTarget)
+    stateT = double(D.stateTarget(:));
+    if numel(stateT) ~= nSamples
+        error('fit_adaptive_lasso_core:BadStateTarget', ...
+            'D.stateTarget has %d entries, expected %d.', numel(stateT), nSamples);
+    end
+    covered = false(nSamples, 1);
+    for g = 1:numel(phaseNames)
+        grpMask{g} = ismember(stateT, opts.groupPhases{g});
+        grpIdx{g}  = find(grpMask{g});
+        covered = covered | grpMask{g};   % groups may overlap
+    end
+    if ~all(covered)
+        error('fit_adaptive_lasso_core:PhaseGap', ...
+            '%d design rows are not covered by any group.', nnz(~covered));
+    end
+    % legacy aliases used by the existing plots
+    stanceMask = ismember(stateT, [0 1]);
+    swingMask  = ismember(stateT, [2 3 4]);
+    stanceIdx  = find(stanceMask);
+    swingIdx   = find(swingMask);
+else
+    if numel(phaseNames) ~= 2 || ~all(isfield(D.phaseIdxMap, {'stance', 'swing'}))
+        error('fit_adaptive_lasso_core:MissingStateTarget', ...
+            ['D.stateTarget is required for %d groups; the legacy phaseIdxMap ', ...
+             'only supports stance/swing.'], numel(phaseNames));
+    end
+    stanceIdx = D.phaseIdxMap.stance(:);
+    swingIdx  = D.phaseIdxMap.swing(:);
+    if any(stanceIdx < 1 | stanceIdx > nSamples) || ...
+            any(swingIdx < 1 | swingIdx > nSamples)
+        error('fit_adaptive_lasso_core:BadPhaseIndex', ...
+            'Phase indices must lie in [1, %d].', nSamples);
+    end
+    stanceMask = false(nSamples, 1);
+    stanceMask(stanceIdx) = true;
+    swingMask = false(nSamples, 1);
+    swingMask(swingIdx) = true;
+    if any(stanceMask & swingMask)
+        error('fit_adaptive_lasso_core:PhaseOverlap', ...
+            'Stance and swing indices overlap.');
+    end
+    grpIdx{1} = stanceIdx; grpMask{1} = stanceMask;
+    grpIdx{2} = swingIdx;  grpMask{2} = swingMask;
 end
 
-stanceMask = false(nSamples, 1);
-stanceMask(stanceIdx) = true;
-swingMask = false(nSamples, 1);
-swingMask(swingIdx) = true;
-
-if any(stanceMask & swingMask)
-    error('fit_adaptive_lasso_core:PhaseOverlap', ...
-        'Stance and swing indices overlap.');
+phaseIdxMap = struct();
+for g = 1:numel(phaseNames)
+    phaseIdxMap.(phaseNames{g}) = grpIdx{g};
 end
-
-phaseIdxMap = struct('stance', stanceIdx, 'swing', swingIdx);
 
 %% ===== PRE-ALLOCATIONS ==================================================
 beta_OLS = struct();
@@ -282,7 +359,29 @@ for m = 1:numTargets
                 'lambdaPathConfig.minSupport must be an integer >= 1.');
         end
 
-        idx = phaseIdxMap.(phaseName);
+        if ~muscleGroupAssign(m, phaseIter)
+            Support.(phaseName){m} = zeros(p, 1);
+            LambdaPath.(phaseName){m} = struct('mode', 'unused', ...
+                'selectedIdx', 0, 'selectedAlpha', 1, 'selectedLambda2', 0, ...
+                'selectedSupport', zeros(p, 1), 'supportSize', 0, ...
+                'minTrainErrorRefit', NaN, 'thresholdTrainErrorRefit', NaN, ...
+                'selectedTrainErrorRefit', NaN, 'selectedTrainErrorAdaptive', NaN, ...
+                'tolSelect', tolSelThis, ...
+                'selectionMetric', lambdaPathConfig.selectionMetric, ...
+                'selectionMode', selMode, 'minSupport', minSup);
+            continue;
+        end
+
+        idx = grpIdx{phaseIter};
+
+        % Per-muscle box bounds; the self-length gain may be forced non-negative.
+        lowerVec = repmat(opts.parameterBounds(1), p, 1);
+        upperVec = repmat(opts.parameterBounds(2), p, 1);
+        if opts.selfLengthNonneg
+            lowerVec(selfLengthIdx(m)) = 0;
+        end
+        optsCommon.betaLowerVec = lowerVec;
+        optsCommon.betaUpperVec = upperVec;
         X_phase = X_std(idx, :);
         X_phase_orig = X_orig(idx, :);
         Y_phase = Y(idx, m);
@@ -315,9 +414,9 @@ for m = 1:numTargets
             W.(phaseName)(:, m) = ones(p, 1);
             Support.(phaseName){m} = zeros(p, 1);
             stats_ada.(phaseName){m} = struct('exitType', 'skipped_fully_censored', ...
-                'iters', 0, 'converged', true, 'nnz', 0, 'lambda1', 0, 'lambda2', 0);
+                'iters', 0, 'converged', true, 'nnz', 0, 'lambda2', 0);
             stats_refit.(phaseName){m} = struct('exitType', 'skipped_fully_censored', ...
-                'iters', 0, 'converged', true, 'nnz', 0, 'lambda1', 0, 'lambda2', 0, ...
+                'iters', 0, 'converged', true, 'nnz', 0, 'lambda2', 0, ...
                 'c', c_m, 'rho', rho, 'Ucount', 0, 'Ccount', nPh);
             Beta_adaptive.(phaseName)(:, m) = 0;
             Intercept_adaptive.(phaseName)(m) = c_m;
@@ -348,6 +447,30 @@ for m = 1:numTargets
             continue;
         end
 
+        if useFast
+            fastCtx = struct();
+            fastCtx.Uidx = find(Y_phase > c_m + tolC);
+            fastCtx.Cidx = find(Y_phase <= c_m + tolC);
+            fastCtx.yU = Y_phase(fastCtx.Uidx);
+            wUCtx = max(wPhase(fastCtx.Uidx), 0);
+            wCCtx = max(wPhase(fastCtx.Cidx), 0);
+            fastCtx.XU_a = [X_phase_orig(fastCtx.Uidx, :), ones(numel(fastCtx.Uidx), 1)];
+            fastCtx.GU = (fastCtx.XU_a' .* wUCtx') * fastCtx.XU_a;
+            fastCtx.hU = fastCtx.XU_a' * (wUCtx .* fastCtx.yU);
+            fastCtx.constU = 0.5 * sum(wUCtx .* (fastCtx.yU.^2));
+            fastCtx.XCa = [X_phase_orig(fastCtx.Cidx, :), ones(numel(fastCtx.Cidx), 1)];
+            fastCtx.wC = wCCtx;
+            fastCtx.lower = lowerVec;
+            fastCtx.upper = upperVec;
+            fastCtx.bLo = opts.parameterBounds(1);
+            fastCtx.bHi = opts.parameterBounds(2);
+            fastCtx.sXcol = sX(:);
+            fastCtx.muXrow = muX(:).';
+            fastCtx.c = c_m;
+            fastCtx.rho = rho;
+            fastCtx.tolC = tolC;
+        end
+
         if useOverride
             %% ---- mask-constrained refit on the frozen support -----------
             S_k = find(maskOverride{phaseIter}(:, m));
@@ -363,7 +486,7 @@ for m = 1:numTargets
             interceptRefitStd = interceptRefitStdK;
             Support.(phaseName){m} = S_k(:);
             stats_ada.(phaseName){m} = struct( ...
-                'exitType', 'skipped_mask_override', 'lambda1', 0, ...
+                'exitType', 'skipped_mask_override', ...
                 'lambda2', 0, 'converged', true, 'iters', 0);
             pathInfo = struct();
             pathInfo.mode = 'mask_override';
@@ -403,7 +526,7 @@ for m = 1:numTargets
                         muscleNames{m}, phaseName, nU, p);
                 end
 
-                coeffs = solve_weighted_ls(augX, y_U, w_U, rankDef);
+                coeffs = solve_initial_estimate(augX, y_U, w_U, rankDef, opts);
 
                 if opts.robustInitIter > 0 && nU >= 5 && sum(w_U) > 0
                     for it = 1:opts.robustInitIter
@@ -420,7 +543,7 @@ for m = 1:numTargets
                         delta = opts.huberDeltaFactor * s;
                         wH = ones(nU, 1);
                         wH(fitH) = min(1, delta ./ max(abs(rH), eps));
-                        coeffs = solve_weighted_ls(augX, y_U, w_U .* wH, rankDef);
+                        coeffs = solve_initial_estimate(augX, y_U, w_U .* wH, rankDef, opts);
                     end
                 end
 
@@ -441,6 +564,16 @@ for m = 1:numTargets
                 error('fit_adaptive_lasso_core:BadWeights', ...
                     'Non-finite adaptive weights for %s (%s).', ...
                     muscleNames{m}, phaseName);
+            end
+            if ~isempty(opts.adaptiveWeightClip)
+                % Median-normalise, then clip: without this a near-zero
+                % initial coefficient turns into a 1e3-1e5 penalty and the
+                % feature can never enter the path.
+                medW = median(w);
+                if isfinite(medW) && medW > 0
+                    w = min(max(w / medW, opts.adaptiveWeightClip(1)), ...
+                        opts.adaptiveWeightClip(2));
+                end
             end
             W.(phaseName)(:, m) = w;
 
@@ -476,6 +609,15 @@ for m = 1:numTargets
 
             prevBetaStarStd = zeros(p, 1);
             prevInterceptStd = b0AtZero;
+            if useFast
+                scaleLasso = sX(:) .* penaltyWeight(:);
+                prevBetaOrig = zeros(p, 1);
+                prevB0Orig = b0AtZero;
+                refitCacheKeys = {};
+                refitCacheBStd = {};
+                refitCacheIStd = {};
+                refitCacheStats = {};
+            end
 
             for kk = 1:nPath
                 lambda2_k = lambdaGridThis(kk);
@@ -483,8 +625,17 @@ for m = 1:numTargets
                     betaStarStdK = zeros(p, 1);
                     interceptAdaStdK = b0AtZero;
                     statsAdaK = struct('exitType', 'degenerate_lambda2max_zero', ...
-                        'lambda1', lambda1, 'lambda2', lambda2_k, ...
+                        'lambda2', lambda2_k, ...
                         'converged', true, 'iters', 0);
+                elseif useFast
+                    lamVecOrig = lambda2_k .* scaleLasso;
+                    [betaOrigAdaK, b0OrigAdaK, statsAdaK] = fista_lasso_fast( ...
+                        fastCtx, lamVecOrig, prevBetaOrig, prevB0Orig, ...
+                        opts.fastLassoTol, optsCommon.maxIter);
+                    betaStarStdK = betaOrigAdaK .* scaleLasso;
+                    interceptAdaStdK = b0OrigAdaK + muX * betaOrigAdaK;
+                    prevBetaOrig = betaOrigAdaK;
+                    prevB0Orig = b0OrigAdaK;
                 else
                     optsM = optsCommon;
                     optsM.muscleName = [muscleNames{m}, '_', phaseName, ...
@@ -498,7 +649,7 @@ for m = 1:numTargets
                     optsM.originalScale = sX(:) .* penaltyWeight(:);
                     optsM.fixedBeta = false(p, 1);
                     [betaStarStdK, interceptAdaStdK, ~, statsAdaK] = ...
-                        sgl_fit_original_bounds(X_star, Y_phase, lambda1, lambda2_k, optsM);
+                        sgl_fit_original_bounds(X_star, Y_phase, lambda2_k, optsM);
                 end
 
                 betaAdaStdK = betaStarStdK ./ penaltyWeight;
@@ -508,7 +659,23 @@ for m = 1:numTargets
                     betaRefitStdK = zeros(p, 1);
                     interceptRefitStdK = b0AtZero;
                     statsRefitK = struct('exitType', 'intercept_only_empty_support', ...
-                        'lambda1', 0, 'lambda2', 0, 'converged', true, 'iters', 0);
+                        'lambda2', 0, 'converged', true, 'iters', 0);
+                elseif useFast
+                    key = sprintf('%d,', S_k);
+                    ci = find(strcmp(refitCacheKeys, key), 1);
+                    if ~isempty(ci)
+                        betaRefitStdK = refitCacheBStd{ci};
+                        interceptRefitStdK = refitCacheIStd{ci};
+                        statsRefitK = refitCacheStats{ci};
+                    else
+                        [betaRefitStdK, interceptRefitStdK, statsRefitK] = ...
+                            refit_support_newton_fast(fastCtx, S_k, ...
+                            betaOrigAdaK(S_k), b0OrigAdaK, opts.fastRefitTol);
+                        refitCacheKeys{end + 1} = key; %#ok<AGROW>
+                        refitCacheBStd{end + 1} = betaRefitStdK; %#ok<AGROW>
+                        refitCacheIStd{end + 1} = interceptRefitStdK; %#ok<AGROW>
+                        refitCacheStats{end + 1} = statsRefitK; %#ok<AGROW>
+                    end
                 else
                     X_refit = X_phase;
                     nonS = setdiff(1:p, S_k);
@@ -528,7 +695,7 @@ for m = 1:numTargets
                     optsRefit.fixedBeta = false(p, 1);
                     optsRefit.fixedBeta(nonS) = true;
                     [betaRefitStdK, interceptRefitStdK, ~, statsRefitK] = ...
-                        sgl_fit_original_bounds(X_refit, Y_phase, 0, 0, optsRefit);
+                        sgl_fit_original_bounds(X_refit, Y_phase, 0, optsRefit);
                     betaRefitStdK(nonS) = 0;
                 end
 
@@ -628,10 +795,16 @@ for m = 1:numTargets
         % The path coefficients are only a warm start; the final values come
         % from Huber IRLS on the fixed support.  In mask_override mode the
         % support is the frozen consensus mask and the same loop is used.
-        [betaRefitStdK, interceptRefitStdK, statsRefitFinal, wCur] = ...
-            robust_support_refit(X_phase, Y_phase, wPhase, S_k, c_m, rho, ...
-            optsCommon, opts, betaRefitStd, interceptRefitStd, ...
-            statsRefitFinal, muscleNames{m}, phaseName);
+        if useFast
+            [betaRefitStdK, interceptRefitStdK, statsRefitFinal, wCur] = ...
+                robust_support_refit_fast(fastCtx, X_phase, Y_phase, wPhase, ...
+                S_k, c_m, rho, tolC, opts, betaRefitStd, interceptRefitStd);
+        else
+            [betaRefitStdK, interceptRefitStdK, statsRefitFinal, wCur] = ...
+                robust_support_refit(X_phase, Y_phase, wPhase, S_k, c_m, rho, ...
+                optsCommon, opts, betaRefitStd, interceptRefitStd, ...
+                statsRefitFinal, muscleNames{m}, phaseName);
+        end
         stats_refit.(phaseName){m} = compact_stats(statsRefitFinal);
         pathInfo.sampleWeight = wPhase;
         pathInfo.robustFinalWeights = wCur;
@@ -672,6 +845,26 @@ for m = 1:numTargets
     end
 end
 
+%% ===== ROUTE PREDICTIONS PER ROW (MUSCLE x STATE) =======================
+% Every design row is predicted by the group its muscle uses in that row's
+% target-frame state, so rows of a group the muscle does not use -- and rows
+% of overlapping groups -- are covered by the assigned group.
+if isfield(D, 'stateTarget') && ~isempty(D.stateTarget)
+    stateT = double(D.stateTarget(:));
+    for m = 1:numTargets
+        for i = 1:nSamples
+            g = route_group(muscleGroupAssign(m, :), opts.groupPhases, stateT(i), m);
+            lab = phaseNames{g};
+            YPred_refit_full(i, m) = max(X_orig(i, :) * Beta_refit.(lab)(:, m) + ...
+                Intercept_refit.(lab)(m), c);
+            if ~useOverride
+                YPred_adaptive_full(i, m) = max(X_orig(i, :) * Beta_adaptive.(lab)(:, m) + ...
+                    Intercept_adaptive.(lab)(m), c);
+            end
+        end
+    end
+end
+
 if ~useOverride && ...
         (any(isnan(YPred_adaptive_full(:))) || any(isnan(YPred_refit_full(:))))
     warning('fit_adaptive_lasso_phase_model:PredictionGap', ...
@@ -707,9 +900,13 @@ if opts.verbose && ~useOverride
 elseif opts.verbose
     fprintf('\n===== MASK-CONSTRAINED REFIT SUMMARY =====\n');
     for m = 1:numTargets
-        fprintf('[%s] frozen nnz: stance=%d swing=%d | RMSE_refit stance=%.4g swing=%.4g\n', ...
-            muscleNames{m}, numel(Support.stance{m}), numel(Support.swing{m}), ...
-            RMSE_refit.stance(m), RMSE_refit.swing(m));
+        parts = cell(1, numel(phaseNames));
+        for g = 1:numel(phaseNames)
+            lab = phaseNames{g};
+            parts{g} = sprintf('%s=%d (RMSE %.4g)', lab, ...
+                numel(Support.(lab){m}), RMSE_refit.(lab)(m));
+        end
+        fprintf('[%s] frozen nnz: %s\n', muscleNames{m}, strjoin(parts, ' | '));
     end
 end
 
@@ -728,6 +925,7 @@ fit = struct();
 fit.source       = opts.source;
 fit.stoFile      = stoFile;
 fit.mode         = ternary_str(useOverride, 'mask_override', 'full');
+fit.solverBackend = opts.solverBackend;
 fit.refitOnly    = useOverride;
 fit.muscleNames  = muscleNames;
 fit.X            = X_orig;
@@ -738,6 +936,12 @@ fit.penaltyMatrix = penaltyMatrix;
 fit.Y            = Y;
 fit.phase        = struct('stanceIdx', stanceIdx, 'swingIdx', swingIdx, ...
     'stanceMask', stanceMask, 'swingMask', swingMask);
+for g = 1:numel(phaseNames)
+    fit.phase.([phaseNames{g} 'Idx'])  = grpIdx{g};
+    fit.phase.([phaseNames{g} 'Mask']) = grpMask{g};
+end
+fit.muscleGroupAssign   = muscleGroupAssign;
+fit.muscleGroupFallback = muscleGroupFallback;
 fit.sampleWeight = wAll;
 fit.robustInitIter = opts.robustInitIter;
 fit.robustIter   = opts.robustIter;
@@ -785,42 +989,40 @@ end
 % load_lasso_reflex_controller.m rejects any non-zero where mask is false.
 % In mask_override mode the mask comes from the consensus and the coefficients
 % are left untouched (a small in-mask coefficient is still a real parameter).
-if useOverride
-    betaStance = fit.Beta_refit.stance;
-    biasStance = fit.Intercept_refit.stance(:)';
-    maskStance = maskOverride{1};
-
-    betaSwing  = fit.Beta_refit.swing;
-    biasSwing  = fit.Intercept_refit.swing(:)';
-    maskSwing  = maskOverride{2};
-else
-    betaStance = fit.Beta_refit.stance;
-    betaStance(abs(betaStance) <= nzTol) = 0;
-    biasStance = fit.Intercept_refit.stance(:)';
-    maskStance = abs(betaStance) > nzTol;
-
-    betaSwing  = fit.Beta_refit.swing;
-    betaSwing(abs(betaSwing) <= nzTol) = 0;
-    biasSwing  = fit.Intercept_refit.swing(:)';
-    maskSwing  = abs(betaSwing) > nzTol;
-end
+%% ---- grouped controller struct (generic over groups) ----
+% beta entries at/below nzTol are forced to exact structural zeros because
+% load_lasso_reflex_controller.m rejects any non-zero where mask is false.
+% A (muscle, group) pair the muscle does not use carries neither gains nor a
+% bias, so it never enters the optimisable parameter vector.
 
 lasso = struct();
 lasso.format    = 'grouped';
 lasso.nPhases   = 5;
 lasso.phaseIds  = 0:4;
-lasso.nGroups   = 2;
+lasso.nGroups   = numel(phaseNames);
 lasso.groups    = struct();
-lasso.groups(1).label  = opts.groupLabels{1};
-lasso.groups(1).phases = opts.groupPhases{1};
-lasso.groups(1).beta   = betaStance;
-lasso.groups(1).bias   = biasStance;
-lasso.groups(1).mask   = maskStance;
-lasso.groups(2).label  = opts.groupLabels{2};
-lasso.groups(2).phases = opts.groupPhases{2};
-lasso.groups(2).beta   = betaSwing;
-lasso.groups(2).bias   = biasSwing;
-lasso.groups(2).mask   = maskSwing;
+nGainTotal = 0;
+for g = 1:numel(phaseNames)
+    lab = phaseNames{g};
+    betaG = fit.Beta_refit.(lab);
+    if useOverride
+        maskG = logical(maskOverride{g});
+    else
+        betaG(abs(betaG) <= nzTol) = 0;
+        maskG = abs(betaG) > nzTol;
+    end
+    unused = ~muscleGroupAssign(:, g);
+    maskG(:, unused) = false;
+    betaG(:, unused) = 0;
+    lasso.groups(g).label  = lab;
+    lasso.groups(g).phases = opts.groupPhases{g};
+    lasso.groups(g).beta   = betaG;
+    lasso.groups(g).bias   = fit.Intercept_refit.(lab)(:)';
+    lasso.groups(g).mask   = maskG;
+    nGainTotal = nGainTotal + nnz(maskG);
+end
+lasso.muscleGroupAssign   = muscleGroupAssign;
+lasso.muscleGroupFallback = muscleGroupFallback;
 
 lasso.featureNames = featureNames;
 lasso.muscleNames  = muscleNames;
@@ -832,13 +1034,252 @@ lasso.parameterBounds = opts.parameterBounds;
 lasso.penaltyMatrix = penaltyMatrix;
 
 if opts.verbose
+    nBiasTotal = nnz(muscleGroupAssign);
     fprintf('\n===== LASSO controller assembled (grouped format) =====\n');
-    fprintf('  stance nnz(beta) = %d, swing nnz(beta) = %d\n', ...
-        nnz(maskStance), nnz(maskSwing));
-    fprintf('  total optimizable parameters = %d\n', ...
-        nnz(maskStance) + 9 + nnz(maskSwing) + 9);
+    for g = 1:numel(phaseNames)
+        fprintf('  %-8s nnz(beta) = %d, biases = %d\n', phaseNames{g}, ...
+            nnz(lasso.groups(g).mask), nnz(muscleGroupAssign(:, g)));
+    end
+    fprintf('  total optimizable parameters = %d\n', nGainTotal + nBiasTotal);
     fprintf('=======================================================\n');
 end
+end
+
+%% ========================================================================
+% Local: 'fast' solver helpers (L1 penalty only; original feature units).
+% ========================================================================
+function [betaRefitStdK, interceptRefitStdK, statsK] = refit_support_newton_fast( ...
+    ctx, S_k, beta0OrigS, b0Orig, tolPg)
+p = numel(ctx.lower);
+cols = [S_k(:); p + 1];
+lo = [ctx.lower(S_k); ctx.bLo];
+hi = [ctx.upper(S_k); ctx.bHi];
+[zS, iters, converged, fVal, exitType] = newton_box_hinge_fast( ...
+    ctx.GU(cols, cols), ctx.hU(cols), ctx.constU, ctx.XCa(:, cols), ctx.wC, ...
+    ctx.c, ctx.rho, lo, hi, [beta0OrigS(:); b0Orig], tolPg, 200);
+betaOrigFull = zeros(p, 1);
+betaOrigFull(S_k) = zS(1:end-1);
+bOrig = zS(end);
+betaRefitStdK = betaOrigFull .* ctx.sXcol;
+interceptRefitStdK = bOrig + ctx.muXrow * betaOrigFull;
+statsK = struct('exitType', exitType, 'iters', iters, 'converged', converged, ...
+    'nnz', nnz(betaRefitStdK), 'lambda2', 0, 'c', ctx.c, ...
+    'rho', ctx.rho, 'Ucount', numel(ctx.Uidx), 'Ccount', numel(ctx.Cidx), ...
+    'objHist', fVal);
+end
+
+function [betaS, bS, statsFinal, wCur] = robust_support_refit_fast( ...
+    ctx, X_phase, Y_phase, wPhase, S_k, c_m, rho, tolC, opts, beta0, b0)
+p = size(X_phase, 2);
+nonS = setdiff(1:p, S_k);
+cols = [S_k(:); p + 1];
+XU_sub = ctx.XU_a(:, cols);
+XCa_sub = ctx.XCa(:, cols);
+loSub = [ctx.lower(S_k); ctx.bLo];
+hiSub = [ctx.upper(S_k); ctx.bHi];
+
+betaOrig0 = beta0(:) ./ ctx.sXcol;
+bOrig0 = b0 - ctx.muXrow * betaOrig0;
+zCur = [betaOrig0(S_k); bOrig0];
+wCur = wPhase;
+betaS = beta0(:);
+bS = b0;
+iters = 0;
+converged = true;
+exitType = 'skipped';
+fVal = 0;
+
+for it = 1:max(1, opts.robustIter)
+    wCurPos = max(wCur, 0);
+    wUC = wCurPos(ctx.Uidx);
+    wCC = wCurPos(ctx.Cidx);
+    GU_s = (XU_sub' .* wUC') * XU_sub;
+    hU_s = XU_sub' * (wUC .* ctx.yU);
+    constU_s = 0.5 * sum(wUC .* (ctx.yU.^2));
+    [zCur, iters, converged, fVal, exitType] = newton_box_hinge_fast( ...
+        GU_s, hU_s, constU_s, XCa_sub, wCC, c_m, rho, loSub, hiSub, zCur, ...
+        opts.fastRefitTol, 200);
+    betaOrigFull = zeros(p, 1);
+    betaOrigFull(S_k) = zCur(1:end-1);
+    bOrigCur = zCur(end);
+    betaS = betaOrigFull .* ctx.sXcol;
+    betaS(nonS) = 0;
+    bS = bOrigCur + ctx.muXrow * betaOrigFull;
+
+    latent = X_phase * betaS + bS;
+    isCensored = Y_phase <= c_m + tolC;
+    fitU = ~isCensored & wPhase > 0;
+    if any(fitU)
+        resU = Y_phase(fitU) - latent(fitU);
+        s = 1.4826 * median(abs(resU - median(resU)));
+        if ~isfinite(s) || s < 1e-8
+            s = 1e-8;
+        end
+        delta = opts.huberDeltaFactor * s;
+        wH = ones(size(Y_phase));
+        wH(fitU) = min(1, delta ./ max(abs(resU), eps));
+        wCur = wPhase .* wH;
+    else
+        wCur = wPhase;
+    end
+end
+
+statsFinal = struct('exitType', exitType, 'iters', iters, ...
+    'converged', converged, 'nnz', nnz(betaS), 'lambda2', 0, ...
+    'c', c_m, 'rho', rho, 'Ucount', numel(ctx.Uidx), ...
+    'Ccount', numel(ctx.Cidx), 'objHist', fVal);
+end
+
+function [betaOrig, b0, stats] = fista_lasso_fast(ctx, lamVec, beta0, b00, tol, maxIter)
+GU = ctx.GU;
+hU = ctx.hU;
+constU = ctx.constU;
+XCa = ctx.XCa;
+wC = ctx.wC;
+c = ctx.c;
+rho = ctx.rho;
+lo = [ctx.lower; ctx.bLo];
+hi = [ctx.upper; ctx.bHi];
+
+z = min(max([beta0; b00], lo), hi);
+yZ = z;
+tF = 1;
+L = 1e-6;   % initial Lipschitz guess, refined by backtracking each solve
+prevObj = Inf;
+iters = 0;
+exitType = 'maxIter';
+
+for k = 1:maxIter
+    zOld = z;
+    tCy = XCa * yZ - c;
+    pCy = max(tCy, 0);
+    gy = GU * yZ - hU + rho * (XCa' * (wC .* pCy));
+    fy = 0.5 * (yZ' * (GU * yZ)) - hU' * yZ + constU + 0.5 * rho * sum(wC .* (pCy.^2));
+    Ltry = 0.8 * L;
+    accepted = false;
+    for bt = 1:60
+        v = yZ - gy / Ltry;
+        vB = sign(v(1:end-1)) .* max(abs(v(1:end-1)) - lamVec / Ltry, 0);
+        zCand = min(max([vB; v(end)], lo), hi);
+        d = zCand - yZ;
+        tCc = XCa * zCand - c;
+        pCc = max(tCc, 0);
+        fc = 0.5 * (zCand' * (GU * zCand)) - hU' * zCand + constU + ...
+            0.5 * rho * sum(wC .* (pCc.^2));
+        if fc <= fy + gy' * d + 0.5 * Ltry * sum(d .* d) + 1e-14 * max(1, abs(fy))
+            accepted = true;
+            break;
+        end
+        Ltry = 1.5 * Ltry;
+    end
+    if ~accepted
+        exitType = 'lineSearchFailed';
+        break;
+    end
+    L = Ltry;
+    z = zCand;
+    obj = fc + sum(lamVec .* abs(z(1:end-1)));
+    iters = k;
+    if k > 10
+        if obj > prevObj + 1e-13 * max(1, abs(prevObj))
+            tF = 1;
+            yZ = zOld;
+            prevObj = obj;
+            continue;
+        end
+        if norm(z - zOld) / max(1, norm(zOld)) <= tol
+            exitType = 'tol_relChange';
+            break;
+        end
+    end
+    prevObj = obj;
+    tFNew = (1 + sqrt(1 + 4 * tF^2)) / 2;
+    mom = (tF - 1) / tFNew;
+    yZ = z + mom * (z - zOld);
+    tF = tFNew;
+end
+
+converged = strcmp(exitType, 'tol_relChange');
+pF = max(XCa * z - c, 0);
+lastObj = 0.5 * (z' * (GU * z)) - hU' * z + constU + ...
+    0.5 * rho * sum(wC .* (pF.^2)) + sum(lamVec .* abs(z(1:end-1)));
+stats = struct('exitType', exitType, 'iters', iters, 'converged', converged, ...
+    'nnz', nnz(z(1:end-1)), 'lambda2', lamVec, 'c', c, 'rho', rho, ...
+    'Ucount', numel(ctx.Uidx), 'Ccount', numel(ctx.Cidx), 'objHist', lastObj);
+betaOrig = z(1:end-1);
+b0 = z(end);
+end
+
+function [z, iters, converged, fVal, exitType] = newton_box_hinge_fast( ...
+    GU, hU, constU, XCa, wC, c, rho, lo, hi, z0, tolPg, maxIter)
+% Box-constrained convex piecewise quadratic via projected Newton + active set.
+z = min(max(z0(:), lo), hi);
+iters = 0;
+converged = false;
+exitType = 'maxIter';
+
+for it = 1:maxIter
+    tC = XCa * z - c;
+    pC = max(tC, 0);
+    g = GU * z - hU + rho * (XCa' * (wC .* pC));
+    pg = z - min(max(z - g, lo), hi);
+    if norm(pg, inf) <= tolPg
+        converged = true;
+        exitType = 'tol_projectedGrad';
+        break;
+    end
+
+    atLo = (z - lo <= 1e-12) & (g > 0);
+    atHi = (hi - z <= 1e-12) & (g < 0);
+    free = ~(atLo | atHi | (hi - lo <= 1e-15));
+    if ~any(free)
+        d = -pg;
+    else
+        actH = tC > 0;
+        Xa = XCa(actH, :);
+        wHa = wC(actH);
+        H = GU;
+        if ~isempty(Xa)
+            H = H + rho * (Xa' * (wHa .* Xa));
+        end
+        Hff = H(free, free) + 1e-12 * eye(nnz(free));
+        d = zeros(size(z));
+        d(free) = -(Hff \ g(free));
+        if any(~isfinite(d))
+            d = -pg;
+        end
+    end
+
+    f0 = 0.5 * (z' * (GU * z)) - hU' * z + constU + 0.5 * rho * sum(wC .* (pC.^2));
+    if ~(g' * d < 0)
+        d = -pg;
+    end
+
+    alpha = 1;
+    accepted = false;
+    zTry = z;
+    fTry = f0;
+    for ls = 1:50
+        zTry = min(max(z + alpha * d, lo), hi);
+        pTry = max(XCa * zTry - c, 0);
+        fTry = 0.5 * (zTry' * (GU * zTry)) - hU' * zTry + constU + ...
+            0.5 * rho * sum(wC .* (pTry.^2));
+        if fTry <= f0 + 1e-4 * (g' * (zTry - z)) + 1e-15 * max(1, abs(f0))
+            accepted = true;
+            break;
+        end
+        alpha = 0.5 * alpha;
+    end
+    if ~accepted
+        exitType = 'lineSearchDone';
+        break;
+    end
+    z = zTry;
+    iters = it;
+end
+
+pF = max(XCa * z - c, 0);
+fVal = 0.5 * (z' * (GU * z)) - hU' * z + constU + 0.5 * rho * sum(wC .* (pF.^2));
 end
 
 %% ========================================================================
@@ -883,7 +1324,7 @@ k = idx(j);
 end
 
 function [beta, intercept, betaStd, stats] = sgl_fit_original_bounds( ...
-    X, y, lambda1, lambda2, opts)
+    X, y, lambda2, opts)
 % Solve the same standardized/adaptive problem in original feature units so
 % that the box applies to the coefficients and intercept used by the controller.
 bounds = opts.parameterBounds;
@@ -894,10 +1335,6 @@ if numel(scale) ~= p || numel(mu) ~= p || any(~isfinite(scale)) || any(scale <= 
     error('fit_adaptive_lasso_core:BadOriginalScale', ...
         'Original feature center/scale must contain one finite, positive scale per column.');
 end
-if lambda1 ~= 0
-    error('fit_adaptive_lasso_core:BoundedGroupLasso', ...
-        'Original-unit parameter bounds require lambda1 = 0.');
-end
 
 XOrig = X .* scale.' + mu.';
 if ~isempty(opts.beta0)
@@ -906,8 +1343,17 @@ if ~isempty(opts.beta0)
     opts.beta0 = beta0Orig;
 end
 
-betaLower = repmat(bounds(1), p, 1);
-betaUpper = repmat(bounds(2), p, 1);
+if isfield(opts, 'betaLowerVec') && ~isempty(opts.betaLowerVec)
+    betaLower = opts.betaLowerVec(:);
+    betaUpper = opts.betaUpperVec(:);
+    if numel(betaLower) ~= p || numel(betaUpper) ~= p
+        error('fit_adaptive_lasso_core:BadBetaBoundVec', ...
+            'betaLowerVec / betaUpperVec must have %d entries.', p);
+    end
+else
+    betaLower = repmat(bounds(1), p, 1);
+    betaUpper = repmat(bounds(2), p, 1);
+end
 if ~isempty(opts.fixedBeta)
     fixed = logical(opts.fixedBeta(:));
     if numel(fixed) ~= p
@@ -921,11 +1367,11 @@ opts.betaUpper = betaUpper;
 opts.interceptLower = bounds(1);
 opts.interceptUpper = bounds(2);
 
-[betaOrig, bOrig, ~, stats] = sgl_fit(XOrig, y, 0, lambda2 .* scale, opts);
+[betaOrig, bOrig, ~, stats] = sgl_fit(XOrig, y, lambda2 .* scale, opts);
 tol = 1e-7 * max(1, max(abs(bounds)));
-assert(all(betaOrig >= bounds(1) - tol & betaOrig <= bounds(2) + tol) && ...
+assert(all(betaOrig >= betaLower - tol & betaOrig <= betaUpper + tol) && ...
     bOrig >= bounds(1) - tol && bOrig <= bounds(2) + tol, ...
-    'Bounded LASSO returned a parameter outside [%g, %g].', bounds(1), bounds(2));
+    'Bounded LASSO returned a parameter outside its box.');
 
 beta = betaOrig .* scale;
 intercept = bOrig + mu.' * betaOrig;
@@ -959,7 +1405,7 @@ for it = 1:max(1, opts.robustIter)
     optsRefit.fixedBeta = false(p, 1);
     optsRefit.fixedBeta(nonS) = true;
 
-    [betaS, bS, ~, statsFinal] = sgl_fit_original_bounds(X_refit, Y_phase, 0, 0, optsRefit);
+    [betaS, bS, ~, statsFinal] = sgl_fit_original_bounds(X_refit, Y_phase, 0, optsRefit);
     betaS(nonS) = 0;
 
     latent = X_phase * betaS + bS;
@@ -1008,7 +1454,7 @@ else
     betaS(nonS) = 0;
     bS = coeffs(end);
 end
-stats0 = struct('exitType', 'ols_support_init', 'lambda1', 0, 'lambda2', 0, ...
+stats0 = struct('exitType', 'ols_support_init', 'lambda2', 0, ...
     'converged', true, 'iters', 0, 'muscle', muscleName, 'phase', phaseName);
 end
 
@@ -1045,7 +1491,7 @@ end
 % ========================================================================
 function s = compact_stats(st)
 s = struct();
-fields = {'exitType', 'iters', 'converged', 'nnz', 'lambda1', 'lambda2', ...
+fields = {'exitType', 'iters', 'converged', 'nnz', 'lambda2', ...
           'c', 'rho', 'Ucount', 'Ccount'};
 for i = 1:numel(fields)
     if isfield(st, fields{i})
@@ -1066,4 +1512,53 @@ if cond
 else
     out = b;
 end
+end
+
+%% ========================================================================
+% Local: initial estimate for the adaptive weights (OLS/Huber or ridge).
+% ========================================================================
+function coeffs = solve_initial_estimate(augX, y, w, usePinv, opts)
+if isfield(opts, 'ridgeInit') && opts.ridgeInit > 0
+    coeffs = solve_weighted_ridge(augX, y, w, opts.ridgeInit, usePinv);
+else
+    coeffs = solve_weighted_ls(augX, y, w, usePinv);
+end
+end
+
+%% ========================================================================
+% Local: weighted ridge with an unpenalised intercept.  The penalty is scaled
+% by sum(w) so that, for standardised and roughly orthogonal features, the
+% shrinkage factor is 1/(1 + lambdaR) -- the same scale as the L1 path.
+% ========================================================================
+function coeffs = solve_weighted_ridge(augX, y, w, lambdaR, usePinv)
+w = max(w(:), 0);
+sw = sqrt(w);
+if sum(w) <= 0
+    sw = ones(size(w));
+end
+A = augX .* sw;
+b = y .* sw;
+G = A' * A;
+rhs = A' * b;
+nCol = size(augX, 2);
+pen = diag([ones(nCol - 1, 1); 0]);
+G = G + (lambdaR * max(sum(w), eps)) * pen;
+if usePinv
+    coeffs = pinv(G) * rhs;
+else
+    coeffs = G \ rhs;
+end
+end
+
+%% ========================================================================
+% Local: group a muscle reads in a given gait state.  Exactly one of the
+% groups the muscle is assigned to must contain the state.
+% ========================================================================
+function g = route_group(assignRow, groupPhases, state, m)
+cand = find(assignRow(:)' & cellfun(@(ph) any(ph == state), groupPhases));
+if numel(cand) ~= 1
+    error('fit_adaptive_lasso_core:BadRoute', ...
+        'Muscle %d state %g maps to %d assigned groups.', m, state, numel(cand));
+end
+g = cand;
 end

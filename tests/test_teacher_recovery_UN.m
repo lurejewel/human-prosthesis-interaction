@@ -384,7 +384,6 @@ options = struct();
 options.gamma            = 1;
 options.epsilonOLS       = 1e-8;
 options.nzTol            = 1e-5;
-options.lambda1          = 0;
 options.c                = 0.01;
 options.rho              = 50;
 options.delaySteps       = 1;

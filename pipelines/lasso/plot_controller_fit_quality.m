@@ -82,11 +82,15 @@ D = load_lasso_design_matrices(stoFile, o);
 Y = D.Y;
 nMus = numel(D.muscleNames);
 Yp = nan(size(Y));
-phaseOfGroup = {'stance', 'swing'};
 nGroups = numel(lasso.groups);
+if isfield(lasso, 'muscleGroupAssign') && ~isempty(lasso.muscleGroupAssign)
+    groupAssign = logical(lasso.muscleGroupAssign);
+else
+    groupAssign = true(nMus, nGroups);
+end
+stateT = D.stateTarget(:);
 for g = 1:nGroups
-    ph = phaseOfGroup{g};
-    idx = D.phaseIdxMap.(ph);
+    idx = find(ismember(stateT, lasso.groups(g).phases));
     beta = lasso.groups(g).beta;
     bias = lasso.groups(g).bias(:).';
     if size(beta, 1) ~= size(D.X, 2)
@@ -94,14 +98,19 @@ for g = 1:nGroups
             'Group %d beta has %d rows but the design has %d features.', ...
             g, size(beta, 1), size(D.X, 2));
     end
-    Yp(idx, :) = max(D.X(idx, :) * beta + bias, o.c);
+    used = groupAssign(:, g);
+    if ~any(used) || isempty(idx)
+        continue;
+    end
+    Yp(idx, used) = max(D.X(idx, :) * beta(:, used) + bias(used), o.c);
 end
 
 wsum = max(sum(D.w), eps);
 rmse = sqrt(sum(D.w .* (Y - Yp).^2, 1) ./ wsum);
 totalLen = 0;
 for g = 1:nGroups
-    totalLen = totalLen + nnz(lasso.groups(g).mask) + 9;
+    used = groupAssign(:, g);
+    totalLen = totalLen + nnz(lasso.groups(g).mask(:, used)) + nnz(used);
 end
 
 % package a diagnostics-like struct and reuse the standard plotting routine
@@ -110,7 +119,8 @@ fitK.Y = Y;
 fitK.YPred_refit = Yp;
 fitK.muscleNames = D.muscleNames;
 fitK.phase = struct('stanceMask', D.phaseMask.stance, ...
-    'swingMask', D.phaseMask.swing);
+    'swingMask', D.phaseMask.swing, ...
+    'liftoffMask', ismember(D.stateTarget(:), 2));
 fitK.options = struct('delaySteps', o.delaySteps);
 fitK.RMSE_refit_full = rmse(:);
 Rk = struct();

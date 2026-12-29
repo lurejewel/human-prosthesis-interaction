@@ -267,6 +267,43 @@ for i = 1:nMus
     end
 end
 fl = min(max(fl, opts.fiberLengthMin * lopt), opts.fiberLengthMax * lopt);
+loFl = opts.fiberLengthMin * lopt;
+hiFl = opts.fiberLengthMax * lopt;
+fmax = zeros(1, nMus);
+for mm = 1:nMus
+    fmax(mm) = muscleHandles{mm}.getMaxIsometricForce();
+end
+
+% Numeric Y/YDot indices for state variables (verified once against official
+% getters before entering the substep loop; avoids 54 string-path lookups per
+% substep).  Note: setting Y by index alone does NOT invalidate position-stage
+% muscle caches, so the per-frame feature readout below still sets coordinates
+% via Coordinate.setValue + realizePosition/realizeDynamics.
+svNamesVec = model.getStateVariableNames();
+svNames = cell(1, svNamesVec.size());
+for i = 1:svNamesVec.size()
+    svNames{i} = char(svNamesVec.get(i - 1));
+end
+actY = zeros(1, nMus);
+flY = zeros(1, nMus);
+yInit = state.getY();
+for mm = 1:nMus
+    ia = find(endsWith(svNames, [muscleNames{mm} '/activation']), 1);
+    ifl = find(endsWith(svNames, [muscleNames{mm} '/fiber_length']), 1);
+    if isempty(ia) || isempty(ifl)
+        error('build_lasso_features_from_kinematics:stateIndexNotFound', ...
+            'Cannot resolve activation/fiber_length state index for %s.', ...
+            muscleNames{mm});
+    end
+    actY(mm) = ia - 1;
+    flY(mm) = ifl - 1;
+    vFl = model.getStateVariableValue(state, flPaths{mm});
+    if abs(yInit.get(actY(mm)) - activation(1, mm)) > 1e-12 || ...
+            abs(yInit.get(flY(mm)) - vFl) > 1e-12
+        error('build_lasso_features_from_kinematics:stateIndexMismatch', ...
+            'Y index does not match muscle state for %s.', muscleNames{mm});
+    end
+end
 
 lCEN = nan(nT, nMus);
 fATN = nan(nT, nMus);
@@ -290,49 +327,49 @@ for k = 1:nT
         dtSub = dt / nSub;
         nSubTotal = nSubTotal + nSub;
 
+        qPrev = q(k - 1, :); qCur = q(k, :);
+        qdPrev = qdot(k - 1, :); qdCur = qdot(k, :);
+        aPrev = activation(k - 1, :); aCur = activation(k, :);
         for s = 1:nSub
             alpha = s / nSub;
-            qk  = (1 - alpha) * q(k - 1, :)  + alpha * q(k, :);
-            qdk = (1 - alpha) * qdot(k - 1, :) + alpha * qdot(k, :);
-            ak  = (1 - alpha) * activation(k - 1, :) + alpha * activation(k, :);
+            qk  = (1 - alpha) * qPrev + alpha * qCur;
+            qdk = (1 - alpha) * qdPrev + alpha * qdCur;
+            ak  = (1 - alpha) * aPrev + alpha * aCur;
 
             set_coordinates(k, qk, qdk);
-            model.realizePosition(state);
+            yV = state.getY();
             for mm = 1:nMus
-                model.setStateVariableValue(state, actPaths{mm}, ak(mm));
-                model.setStateVariableValue(state, flPaths{mm},  fl(mm));
+                yV.set(actY(mm), ak(mm));
+                yV.set(flY(mm), fl(mm));
             end
-            model.realizeDynamics(state);
-
-            % computeStateVariableDerivatives 只填充 state.getYDot()；
-            % 这里用 getStateVariableDerivativeValue 按名字取 fiber_length
-            % 的导数，避开 internal/label order 的坑。
             model.computeStateVariableDerivatives(state);
+            yD = state.getYDot();
             for mm = 1:nMus
-                dfl = model.getStateVariableDerivativeValue(state, flPaths{mm});
+                dfl = yD.get(flY(mm));
                 if isfinite(dfl)
                     fl(mm) = fl(mm) + dtSub * dfl;
                 end
             end
-            fl = min(max(fl, opts.fiberLengthMin * lopt), opts.fiberLengthMax * lopt);
+            fl = min(max(fl, loFl), hiFl);
         end
     end
 
     % 记录真实输出时刻（不是子步时刻）：
-    % 子步只用于推进 fiber_length；最终特征必须在 tOut 上取值，才能和
-    % target/相位/权重逐样本对齐。
+    % set_coordinates + realizePosition 负责把 position stage 标脏并刷新肌肉
+    % 内部缓存，否则单独改 Y 向量会让 getNormalizedFiberLength 读到旧缓存。
     set_coordinates(k, q(k, :), qdot(k, :));
-    model.realizePosition(state);
+    yV = state.getY();
     for mm = 1:nMus
-        model.setStateVariableValue(state, actPaths{mm}, activation(k, mm));
-        model.setStateVariableValue(state, flPaths{mm},  fl(mm));
+        yV.set(flY(mm), fl(mm));
+        yV.set(actY(mm), activation(k, mm));
     end
+    model.realizePosition(state);
     model.realizeDynamics(state);
 
     for mm = 1:nMus
         lCEN(k, mm) = muscleHandles{mm}.getNormalizedFiberLength(state);
         fATN(k, mm) = muscleHandles{mm}.getFiberForceAlongTendon(state) ...
-                      / muscleHandles{mm}.getMaxIsometricForce();
+                      / fmax(mm);
     end
 end
 

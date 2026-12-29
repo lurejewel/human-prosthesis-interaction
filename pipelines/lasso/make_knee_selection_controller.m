@@ -41,16 +41,25 @@ if isfield(opts, 'diagFile'), diagFile = opts.diagFile; end
 S = load(diagFile, 'R');
 R = S.R;
 ref = R.fitReference;
-phs = {'stance', 'swing'};
+phs = ref.options.groupLabels(:)';
+nG = numel(phs);
 nMus = numel(ref.muscleNames);
-p = 20;
+p = size(ref.X, 2);
+if isfield(ref.options, 'muscleGroupAssign') && ~isempty(ref.options.muscleGroupAssign)
+    groupAssign = logical(ref.options.muscleGroupAssign);
+else
+    groupAssign = true(nMus, nG);
+end
 
-mask = cell(1, 2);
-kneeNnz = zeros(2, nMus);
-for g = 1:2
+mask = cell(1, nG);
+kneeNnz = zeros(nG, nMus);
+for g = 1:nG
     ph = phs{g};
     mask{g} = false(p, nMus);
     for m = 1:nMus
+        if ~groupAssign(m, g)
+            continue;   % this muscle does not use this group
+        end
         path = ref.LambdaPath.(ph){m};
         x = path.supportSize(:);
         y = path.trainErrorRefit(:) / max(path.minTrainErrorRefit, eps);
@@ -67,7 +76,10 @@ o.storeLambdaPath = false;
 D = load_lasso_design_matrices(stoFile, o);
 [fitK, lassoK] = fit_adaptive_lasso_core(D, o);
 
-totalLen = nnz(mask{1}) + 9 + nnz(mask{2}) + 9;
+totalLen = 0;
+for g = 1:nG
+    totalLen = totalLen + nnz(mask{g}) + nnz(groupAssign(:, g));
+end
 
 % ---- save the controller -------------------------------------------------
 lasso = lassoK; %#ok<NASGU>
@@ -102,8 +114,9 @@ A.meanRMSE = mean(fitK.RMSE_refit_full);
 A.perMuscleRMSE = fitK.RMSE_refit_full(:).';
 A.refMeanRMSE = mean(ref.RMSE_refit_full);
 
-fprintf('\n[knee] stance nnz=%d swing nnz=%d | total params=%d (ref %d)\n', ...
-    nnz(mask{1}), nnz(mask{2}), totalLen, Rk.referenceTotalLen);
+fprintf('\n[knee] %s | total params=%d (ref %d)\n', ...
+    strjoin(arrayfun(@(g) sprintf('%s nnz=%d', phs{g}, nnz(mask{g})), 1:nG, ...
+    'UniformOutput', false), ', '), totalLen, Rk.referenceTotalLen);
 fprintf('[knee] mean RMSE = %.5f  (unfrozen reference %.5f, %+.1f%%)\n', ...
     A.meanRMSE, A.refMeanRMSE, 100 * (A.meanRMSE - A.refMeanRMSE) / A.refMeanRMSE);
 fprintf('[knee] per-muscle RMSE = %s\n', mat2str(A.perMuscleRMSE, 4));

@@ -150,24 +150,27 @@ try
 
     assert(isequal(R1.consensus.mask, R2.consensus.mask), ...
         'Same baseSeed must give the same consensus mask.');
-    assert(isequal(R1.lasso.groups(1).mask, R2.lasso.groups(1).mask), ...
-        'Same baseSeed must give the same controller mask.');
+    for g = 1:numel(R1.lasso.groups)
+        assert(isequal(R1.lasso.groups(g).mask, R2.lasso.groups(g).mask), ...
+            'Same baseSeed must give the same controller mask (group %d).', g);
+    end
 
     % --- structural invariants ---
-    for g = 1:2
+    for g = 1:numel(R1.lasso.groups)
         beta = R1.lasso.groups(g).beta;
         mask = R1.lasso.groups(g).mask;
         assert(all(beta(~mask) == 0), ...
             'Group %d: beta is non-zero outside the frozen mask.', g);
         assert(nnz(mask) > 0, 'Group %d: empty consensus mask.', g);
     end
-    assert(R1.totalLen == nnz(R1.lasso.groups(1).mask) + 9 + ...
-        nnz(R1.lasso.groups(2).mask) + 9, 'totalLen mismatch.');
+    nGs = numel(R1.lasso.groups);
+    assert(R1.totalLen == sum(arrayfun(@(g) nnz(R1.lasso.groups(g).mask), 1:nGs)) ...
+        + 9 * nGs, 'totalLen mismatch.');
 
     % --- Pi separates true from null entries ---
     trueMask = D.trueMask;
-    piAll = [R1.consensus.Pi{1}(:); R1.consensus.Pi{2}(:)];
-    tmAll = [trueMask(:); trueMask(:)];
+    piAll = vertcat(R1.consensus.Pi{:});
+    tmAll = repmat(trueMask(:), numel(R1.consensus.Pi), 1);
     piTrue = mean(piAll(tmAll));
     piNull = mean(piAll(~tmAll));
     assert(piTrue > piNull, ...

@@ -39,18 +39,25 @@ else
         'rect_fem_r', 'vasti_r', 'gastroc_r', 'soleus_r', 'tib_ant_r'};
 end
 shortName = strrep(muscleNames, '_r', '');
-cols = {[0.90 0.55 0.10], [0.15 0.45 0.75]};
-styles = {'-', '--'};
+nG = size(A.path.nnzMat, 1);
+cols = {[0.90 0.55 0.10], [0.15 0.45 0.75], [0.35 0.60 0.30], ...
+    [0.55 0.35 0.65], [0.25 0.25 0.25]};
+styles = {'-', '--', ':', '-.', '-'};
+if isfield(A.path, 'groupLabels') && numel(A.path.groupLabels) == nG
+    gLabels = A.path.groupLabels;
+else
+    gLabels = arrayfun(@(g) sprintf('g%d', g), 1:nG, 'UniformOutput', false);
+end
 
 fig = figure('Name', 'LASSO sparsity (per muscle)', 'Color', 'w', ...
     'Position', [30 30 1500 1480]);
 tl = tiledlayout(4, 3, 'TileSpacing', 'compact', 'Padding', 'compact');
 
 %% ---- 9 per-muscle panels ----------------------------------------------
-kneeNnz = zeros(2, nMus);
+kneeNnz = zeros(nG, nMus);
 for m = 1:nMus
     nexttile(m); hold on; grid on;
-    for g = 1:2
+    for g = 1:nG
         x = squeeze(A.path.nnzMat(g, m, :));
         y = squeeze(A.path.errMat(g, m, :));
         ok = isfinite(x) & isfinite(y) & x >= 1;   % nnz=0 is not a structure
@@ -70,8 +77,9 @@ for m = 1:nMus
         kneeNnz(g, m) = kx;
     end
     xlim([0 25]); ylim([0.98 3.0]);
-    title(sprintf('%s   (knee S%d/W%d)', shortName{m}, ...
-        round(kneeNnz(1, m)), round(kneeNnz(2, m))), 'FontSize', 9, ...
+    kneeTxt = strjoin(arrayfun(@(g) sprintf('%s=%d', gLabels{g}, ...
+        round(kneeNnz(g, m))), 1:nG, 'UniformOutput', false), ' ');
+    title(sprintf('%s   (knee %s)', shortName{m}, kneeTxt), 'FontSize', 9, ...
         'Interpreter', 'none');
     if m > 6
         xlabel('support size (nonzeros)');

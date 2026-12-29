@@ -33,6 +33,8 @@ function opts = lasso_stability_default_options(options)
 %                                 BLAS only causes oversubscription (16 workers
 %                                 x N threads).  [] disables the setting.
 %   nRetry                3       retries per replicate (seed + 1000*attempt)
+%   checkpointBatchSize   8       checkpoint is written after each batch of
+%                                 this many replicates (bounds resume loss)
 %   saveResults           true
 %   outFile               'results/lasso_controller_result_moco_consensus.mat'
 %   diagFile              'results/lasso_stability_diagnostics.mat'
@@ -69,6 +71,7 @@ defaults.computeReferenceFit = true;   % unfrozen full-data fit for a fair RMSE 
 defaults.useParallel = true;
 defaults.workerThreads = 1;    % BLAS threads per parfor worker (tiny matrices)
 defaults.nRetry = 3;
+defaults.checkpointBatchSize = 8;
 defaults.saveResults = true;
 defaults.outFile = fullfile('results', 'lasso_controller_result_moco_consensus.mat');
 defaults.diagFile = fullfile('results', 'lasso_stability_diagnostics.mat');
@@ -110,5 +113,11 @@ end
 if ~isstruct(opts.fitOptions)
     error('lasso_stability_default_options:BadFitOptions', ...
         'fitOptions must be a struct.');
+end
+if ~(isscalar(opts.checkpointBatchSize) && opts.checkpointBatchSize >= 1 && ...
+        floor(opts.checkpointBatchSize) == opts.checkpointBatchSize)
+    error('lasso_stability_default_options:BadBatchSize', ...
+        'checkpointBatchSize must be an integer >= 1 (got %s).', ...
+        mat2str(opts.checkpointBatchSize));
 end
 end

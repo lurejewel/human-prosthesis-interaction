@@ -27,7 +27,7 @@ function [fit, lasso] = fit_adaptive_lasso_phase_model(stoFilePath, options)
 %                 <muscle>_r.activation / .excitation / .fiber_length_norm /
 %                 .mtu_force_norm and leg1_r.state.
 %   options     : struct, defaults in lasso_fit_default_options.m:
-%                 gamma 1, epsilonOLS 1e-8, nzTol 1e-5, lambda1 0,
+%                 gamma 1, epsilonOLS 1e-8, nzTol 1e-5,
 %                 lambdaPathConfig.nLambda 60, lambdaMinRatio 1e-4,
 %                 tolSelect 0.05, c 0.01, rho 50, delaySteps 1,
 %                 excitationThreshold 0.01, sampleWeight [],

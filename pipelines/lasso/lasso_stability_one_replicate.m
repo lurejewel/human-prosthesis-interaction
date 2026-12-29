@@ -77,8 +77,10 @@ for attempt = 1:opts.nRetry
         r.attempts = attempt;
         r.error = '';
         r.nSamples = size(S.X, 1);
-        r.nStance = numel(S.phaseIdxMap.stance);
-        r.nSwing = numel(S.phaseIdxMap.swing);
+        % legacy 2-group bookkeeping fields are unused downstream; per-group
+        % counts live in S.phaseIdxMap, which is not kept.
+        r.nStance = NaN;
+        r.nSwing = NaN;
         r.tElapsed = toc(t0);
         return;
     catch ME
@@ -91,34 +93,54 @@ r.tElapsed = toc(t0);
 end
 
 %% ========================================================================
-% Local: resample the two phase groups and build a local design system.
+% Local: resample every phase group and build a local design system.
 % ========================================================================
-% The resampled rows are stacked as [stance block; swing block]; the local
-% phase index map is therefore trivial (1:nStance and nStance+1:end).  The
-% standardisation constants muX/sX are kept from the FULL data on purpose:
-% fixing them removes one nuisance source of variation and keeps coefficients
-% comparable across replicates.
+% The resampled rows are stacked group by group, so the local phase index map
+% is trivial.  The standardisation constants muX/sX are kept from the FULL
+% data on purpose: fixing them removes one nuisance source of variation and
+% keeps coefficients comparable across replicates.  stateTarget is carried
+% through so the fitter can rebuild the group masks of any layout.
 function S = build_resampled_system(D, opts, rs)
 bsOpts = struct();
 bsOpts.randStream = rs;
 bsOpts.maxBlockLen = opts.maxBlockLen;
 bsOpts.subsampleFraction = opts.subsampleFraction;
 
-idxStance = bootstrap_phase_runs(D.phaseIdxMap.stance, opts.resampleMode, bsOpts);
-idxSwing  = bootstrap_phase_runs(D.phaseIdxMap.swing,  opts.resampleMode, bsOpts);
-
-allIdx = [idxStance; idxSwing];
+groupLabels = opts.fitOptions.groupLabels;
+groupPhases = opts.fitOptions.groupPhases;
+nGroups = numel(groupPhases);
+hasState = isfield(D, 'stateTarget') && ~isempty(D.stateTarget);
+if hasState
+    stateT = D.stateTarget(:);
+else
+    stateT = zeros(size(D.w(:)));
+end
 
 S = struct();
+S.phaseIdxMap = struct();
+allIdx = [];
+pos = 0;
+for g = 1:nGroups
+    if hasState
+        rows = find(ismember(stateT, groupPhases{g}));
+    else
+        rows = D.phaseIdxMap.(groupLabels{g})(:);
+        stateT(rows) = groupPhases{g}(1);
+    end
+    idxG = bootstrap_phase_runs(rows, opts.resampleMode, bsOpts);
+    allIdx = [allIdx; idxG]; %#ok<AGROW>
+    nG = numel(idxG);
+    S.phaseIdxMap.(groupLabels{g}) = ((pos + 1):(pos + nG)).';
+    pos = pos + nG;
+end
+
 S.X = D.X(allIdx, :);
 S.X_std = D.X_std(allIdx, :);
 S.muX = D.muX;
 S.sX = D.sX;
 S.Y = D.Y(allIdx, :);
 S.w = D.w(allIdx);
-nS = numel(idxStance);
-nW = numel(idxSwing);
-S.phaseIdxMap = struct('stance', (1:nS).', 'swing', ((nS + 1):(nS + nW)).');
+S.stateTarget = stateT(allIdx);
 S.muscleNames = D.muscleNames;
 S.featureNames = D.featureNames;
 if isfield(D, 'stoFile')

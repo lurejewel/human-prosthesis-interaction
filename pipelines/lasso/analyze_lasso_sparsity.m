@@ -75,7 +75,13 @@ end
 fprintf('[sparsity] loading %s ...\n', stoFile);
 D = load_lasso_design_matrices(stoFile, fitOpts);
 groupLabels = fitOpts.groupLabels;
+nG = numel(groupLabels);
 nMus = numel(D.muscleNames);
+if isfield(fitOpts, 'muscleGroupAssign') && ~isempty(fitOpts.muscleGroupAssign)
+    groupAssign = logical(fitOpts.muscleGroupAssign);
+else
+    groupAssign = true(nMus, nG);
+end
 
 %% ===== 1. LAMBDA-PATH MARGINAL RETURN ==================================
 fprintf('[sparsity] full fit with lambda paths (tolSelect=%.2f) ...\n', ...
@@ -83,11 +89,11 @@ fprintf('[sparsity] full fit with lambda paths (tolSelect=%.2f) ...\n', ...
 [fitPath, lassoPath] = fit_adaptive_lasso_core(D, fitOpts);
 
 targets = [1.02 1.05 1.10 1.20 1.50 2.00];
-nnzAtTarget = nan(numel(targets), 2, nMus);
-nnzSelected = nan(2, nMus);
-medianNnz = cell(1, 2);
-medianRelErr = cell(1, 2);
-for g = 1:2
+nnzAtTarget = nan(numel(targets), nG, nMus);
+nnzSelected = nan(nG, nMus);
+medianNnz = cell(1, nG);
+medianRelErr = cell(1, nG);
+for g = 1:nG
     ph = groupLabels{g};
     for m = 1:nMus
         p = fitPath.LambdaPath.(ph){m};
@@ -136,9 +142,9 @@ end
 
 % ---- per-muscle path matrices (NaN where a degenerate path is shorter) ----
 nP = max(cellfun(@numel, medianNnz));
-nnzMat = nan(2, nMus, nP);     % support size of muscle m, group g, path index k
-errMat = nan(2, nMus, nP);     % RMSE / best RMSE, same indexing
-for g = 1:2
+nnzMat = nan(nG, nMus, nP);     % support size of muscle m, group g, path index k
+errMat = nan(nG, nMus, nP);     % RMSE / best RMSE, same indexing
+for g = 1:nG
     ph = groupLabels{g};
     for m = 1:nMus
         p = fitPath.LambdaPath.(ph){m};
@@ -153,12 +159,13 @@ end
 % x = total CMA-ES parameters if the path is stopped at index k everywhere
 %     (same k for every muscle-group; this is what a global tolerance does);
 % y = median (and mean) relative RMSE over the 18 muscle-group curves.
-totalParamsK = squeeze(sum(sum(nnzMat, 2, 'omitnan'), 1, 'omitnan')) + 18;
-allErrK = reshape(permute(errMat, [2 1 3]), nMus * 2, nP);   % 18 x nP
+totalParamsK = squeeze(sum(sum(nnzMat, 2, 'omitnan'), 1, 'omitnan')) + nnz(groupAssign);
+allErrK = reshape(permute(errMat, [2 1 3]), nMus * nG, nP);
 aggRelErrK = median(allErrK, 1, 'omitnan').';
 aggRelErrMeanK = mean(allErrK, 1, 'omitnan').';
 
 A.path.targets = targets;
+A.path.groupLabels = groupLabels;
 A.path.nnzAtTarget = nnzAtTarget;      % target x group x muscle
 A.path.nnzSelected = nnzSelected;      % group x muscle
 A.path.medianNnz = medianNnz;
@@ -176,9 +183,9 @@ A.path.aggRelErrMeanK = aggRelErrMeanK;
 % Pareto front, so dominated points do exist (support-size plateaus, or a
 % later lambda that is both denser and worse).
 fprintf('\n  Pareto structure of the lambda paths (minimise nnz and RMSE):\n');
-A.path.nDominated = zeros(1, 2);
-A.path.nPoints = zeros(1, 2);
-for g = 1:2
+A.path.nDominated = zeros(1, nG);
+A.path.nPoints = zeros(1, nG);
+for g = 1:nG
     nd = pareto_flags(medianNnz{g}, medianRelErr{g});
     A.path.nPoints(g) = sum(isfinite(medianNnz{g}) & isfinite(medianRelErr{g}));
     A.path.nDominated(g) = A.path.nPoints(g) - nnz(nd);
@@ -187,7 +194,7 @@ for g = 1:2
 end
 
 nDomMuscle = 0; nPtMuscle = 0;
-for g = 1:2
+for g = 1:nG
     for m = 1:nMus
         x = squeeze(nnzMat(g, m, :));
         y = squeeze(errMat(g, m, :));
@@ -199,14 +206,14 @@ for g = 1:2
 end
 A.path.nPointsMuscle = nPtMuscle;
 A.path.nDominatedMuscle = nDomMuscle;
-fprintf('    all 18 per-muscle paths: %d/%d points non-dominated\n', ...
-    nPtMuscle - nDomMuscle, nPtMuscle);
+fprintf('    all %d per-muscle paths: %d/%d points non-dominated\n', ...
+    nMus * nG, nPtMuscle - nDomMuscle, nPtMuscle);
 
 % ---- knees --------------------------------------------------------------
 % (a) per phase group, on the per-muscle median curve (x = nnz per muscle)
-A.path.knee = cell(1, 2);
+A.path.knee = cell(1, nG);
 fprintf('\n  knee of the per-muscle median curve (Kneedle):\n');
-for g = 1:2
+for g = 1:nG
     [kx, ky] = knee_point(medianNnz{g}, medianRelErr{g});
     A.path.knee{g} = struct('nnz', kx, 'relErr', ky, 'tolSelect', ky - 1);
     fprintf('    %-6s : nnz=%.1f, RMSE/RMSEbest=%.3f -> implied tolSelect=%.2f\n', ...
@@ -243,32 +250,39 @@ R = load(diagFile, 'R');
 C = R.R.consensus;
 
 % two run-folds (odd / even strides within each phase group)
-sA = fold_idx(D.phaseIdxMap.stance, 1);
-wA = fold_idx(D.phaseIdxMap.swing, 1);
-sB = fold_idx(D.phaseIdxMap.stance, 2);
-wB = fold_idx(D.phaseIdxMap.swing, 2);
-DA = pack_design(D, [sA; wA], numel(sA));
-DB = pack_design(D, [sB; wB], numel(sB));
+stateT = D.stateTarget(:);
+idxA = [];
+idxB = [];
+for g = 1:nG
+    rows = find(ismember(stateT, fitOpts.groupPhases{g}));
+    idxA = [idxA; fold_idx(rows, 1)]; %#ok<AGROW>
+    idxB = [idxB; fold_idx(rows, 2)]; %#ok<AGROW>
+end
+DA = pack_design(D, idxA, fitOpts);
+DB = pack_design(D, idxB, fitOpts);
 
 thrGrid = [0.30 0.40 0.50 0.60 0.70 0.80 0.85 0.90 0.95 1.00];
 piThr = struct('thr', thrGrid, 'params', nan(size(thrGrid)), ...
-    'nnz', nan(numel(thrGrid), 2), 'trainRMSE', nan(size(thrGrid)), ...
+    'nnz', nan(numel(thrGrid), nG), 'trainRMSE', nan(size(thrGrid)), ...
     'trainCV', nan(size(thrGrid)), 'cvRMSE', nan(size(thrGrid)), ...
     'gap', nan(size(thrGrid)));
 
 fprintf('\n===== 2. PI THRESHOLD SWEEP =====\n');
-fprintf('  pi>= | params | stance | swing | train(full) | train(fold) | held-out | gap\n');
+fprintf('  pi>= | params | %s | train(full) | train(fold) | held-out | gap\n', ...
+    strjoin(groupLabels, ' | '));
 o = fitOpts;
 o.storeLambdaPath = false;
 for i = 1:numel(thrGrid)
-    mask = cell(1, 2);
-    for g = 1:2
+    mask = cell(1, nG);
+    for g = 1:nG
         mask{g} = (C.Pi{g} >= thrGrid(i) - 1e-12);
     end
     o.maskOverride = mask;
     [fitF, ~] = fit_adaptive_lasso_core(D, o);
-    piThr.nnz(i, :) = [nnz(mask{1}), nnz(mask{2})];
-    piThr.params(i) = sum(piThr.nnz(i, :)) + 18;
+    for g = 1:nG
+        piThr.nnz(i, g) = nnz(mask{g}(:, groupAssign(:, g)));
+    end
+    piThr.params(i) = sum(piThr.nnz(i, :)) + nnz(groupAssign);
     piThr.trainRMSE(i) = mean(fitF.RMSE_refit_full);
 
     % Proper 2-fold CV: within each fold compare in-fold train with
@@ -283,8 +297,10 @@ for i = 1:numel(thrGrid)
     piThr.cvRMSE(i) = mean([testA, testB]);
     piThr.gap(i) = piThr.cvRMSE(i) - piThr.trainCV(i);
 
-    fprintf('  %.2f | %6d | %6d | %5d | %11.5f | %11.5f | %9.5f | %+.1f%%\n', ...
-        thrGrid(i), piThr.params(i), piThr.nnz(i, 1), piThr.nnz(i, 2), ...
+    fprintf('  %.2f | %6d | %s | %11.5f | %11.5f | %9.5f | %+.1f%%\n', ...
+        thrGrid(i), piThr.params(i), ...
+        strjoin(arrayfun(@(g) sprintf('%6d', piThr.nnz(i, g)), 1:nG, ...
+        'UniformOutput', false), ' | '), ...
         piThr.trainRMSE(i), piThr.trainCV(i), piThr.cvRMSE(i), ...
         100 * piThr.gap(i) / max(piThr.trainCV(i), eps));
 end
@@ -299,11 +315,12 @@ fprintf('\n  knee of the pi sweep: params=%.0f (pi>=%.2f), out-of-fold RMSE=%.5f
 
 %% ===== 3. tolSelect SWEEP (full-data fits) ============================
 tolGrid = [0.05 0.10 0.20 0.30];
+nG = numel(lassoPath.groups);
 tolSweep = struct('tolSelect', tolGrid, 'params', nan(size(tolGrid)), ...
-    'nnz', nan(numel(tolGrid), 2), 'trainRMSE', nan(size(tolGrid)));
+    'nnz', nan(numel(tolGrid), nG), 'trainRMSE', nan(size(tolGrid)));
 
 fprintf('\n===== 3. tolSelect SWEEP =====\n');
-fprintf('  tolSelect | params | stance | swing | trainRMSE\n');
+fprintf('  tolSelect | params | %s | trainRMSE\n', strjoin({lassoPath.groups.label}, ' / '));
 for i = 1:numel(tolGrid)
     if abs(tolGrid(i) - fitOpts.lambdaPathConfig.tolSelect) < 1e-12
         [fitT, lassoT] = deal(fitPath, lassoPath);
@@ -313,18 +330,19 @@ for i = 1:numel(tolGrid)
         o2.storeLambdaPath = false;
         [fitT, lassoT] = fit_adaptive_lasso_core(D, o2);
     end
-    tolSweep.nnz(i, :) = [nnz(lassoT.groups(1).mask), nnz(lassoT.groups(2).mask)];
-    tolSweep.params(i) = sum(tolSweep.nnz(i, :)) + 18;
+    for g = 1:nG
+        tolSweep.nnz(i, g) = nnz(lassoT.groups(g).mask);
+    end
+    tolSweep.params(i) = sum(tolSweep.nnz(i, :)) + nnz(groupAssign);
     tolSweep.trainRMSE(i) = mean(fitT.RMSE_refit_full);
-    fprintf('  %9.2f | %6d | %6d | %5d | %9.5f\n', tolGrid(i), ...
-        tolSweep.params(i), tolSweep.nnz(i, 1), tolSweep.nnz(i, 2), ...
-        tolSweep.trainRMSE(i));
+    fprintf('  %9.2f | %6d | %s | %9.5f\n', tolGrid(i), tolSweep.params(i), ...
+        strjoin(arrayfun(@(g) sprintf('%d', tolSweep.nnz(i, g)), 1:nG, ...
+        'UniformOutput', false), ' / '), tolSweep.trainRMSE(i));
 end
 A.tolSweep = tolSweep;
 
 %% ===== reference: unfrozen full-data fit ==============================
-A.reference.params = nnz(lassoPath.groups(1).mask) + 9 + ...
-    nnz(lassoPath.groups(2).mask) + 9;
+A.reference.params = sum(arrayfun(@(g) nnz(lassoPath.groups(g).mask), 1:nG)) + nnz(groupAssign);
 A.reference.RMSE = mean(fitPath.RMSE_refit_full);
 
 %% ===== figure ==========================================================
@@ -394,12 +412,16 @@ end
 %% ========================================================================
 function o = base_fit_options(user)
 o = struct();
-o.gamma = 1; o.epsilonOLS = 1e-8; o.nzTol = 1e-5; o.lambda1 = 0;
+o.gamma = 1; o.epsilonOLS = 1e-8; o.nzTol = 1e-5;
 o.c = 0.01; o.rho = 50; o.delaySteps = 1; o.excitationThreshold = 0.01;
 o.robustInitIter = 2; o.robustIter = 2; o.huberDeltaFactor = 1.345;
 o.source = 'MocoInverse';
-o.groupLabels = {'stance', 'swing'};
-o.groupPhases = {[0 1], [2 3 4]};
+% Same grouping and batch-1 settings as identify_lasso_controller.m.
+o.groupLabels = {'stance', 'liftoff', 'swing'};
+o.groupPhases = {[0 1], [2], [3 4]};
+o.adaptiveWeightClip = [0.5 2];
+o.ridgeInit = 0.1;
+o.selfLengthNonneg = true;
 o.lambdaPathConfig = struct('nLambda', 60, 'lambdaMinRatio', 1e-4, ...
     'tolSelect', 0.05, 'selectionMetric', 'post_refit_train_censored_rmse');
 if nargin >= 1 && ~isempty(user)
@@ -432,14 +454,21 @@ end
 idxOut = sort(vertcat(runs{sel}));
 end
 
-function Ds = pack_design(D, allIdx, nS)
+function Ds = pack_design(D, allIdx, fitOpts)
 Ds = struct();
 Ds.X = D.X(allIdx, :);
 Ds.X_std = D.X_std(allIdx, :);
 Ds.muX = D.muX; Ds.sX = D.sX;
 Ds.Y = D.Y(allIdx, :);
 Ds.w = D.w(allIdx);
-Ds.phaseIdxMap = struct('stance', (1:nS).', 'swing', ((nS + 1):numel(allIdx)).');
+Ds.stateTarget = D.stateTarget(allIdx);
+Ds.phaseIdxMap = struct();
+pos = 0;
+for g = 1:numel(fitOpts.groupPhases)
+    nG_ = nnz(ismember(Ds.stateTarget, fitOpts.groupPhases{g}));
+    Ds.phaseIdxMap.(fitOpts.groupLabels{g}) = ((pos + 1):(pos + nG_)).';
+    pos = pos + nG_;
+end
 Ds.muscleNames = D.muscleNames;
 Ds.featureNames = D.featureNames;
 Ds.stoFile = D.stoFile;
@@ -450,17 +479,27 @@ function r = eval_lasso(lasso, D, c)
 % Weighted RMSE of the controller's prediction on design D, averaged over
 % muscles and phase groups.  lasso holds beta/bias in the ORIGINAL scale.
 nGroups = numel(lasso.groups);
+nMus = numel(lasso.muscleNames);
+if isfield(lasso, 'muscleGroupAssign') && ~isempty(lasso.muscleGroupAssign)
+    groupAssign = logical(lasso.muscleGroupAssign);
+else
+    groupAssign = true(nMus, nGroups);
+end
+stateT = D.stateTarget(:);
 rG = nan(1, nGroups);
-names = {'stance', 'swing'};
 for g = 1:nGroups
-    idx = D.phaseIdxMap.(names{g});
+    idx = find(ismember(stateT, lasso.groups(g).phases));
+    used = groupAssign(:, g);
+    if isempty(idx) || ~any(used)
+        continue;
+    end
     X = D.X(idx, :);
     Y = D.Y(idx, :);
     w = D.w(idx);
-    yhat = max(X * lasso.groups(g).beta + lasso.groups(g).bias, c);
+    yhat = max(X * lasso.groups(g).beta(:, used) + lasso.groups(g).bias(used), c);
     wsum = max(sum(w), eps);
-    rmseMus = sqrt(sum(w .* (Y - yhat).^2, 1) ./ wsum);
+    rmseMus = sqrt(sum(w .* (Y(:, used) - yhat).^2, 1) ./ wsum);
     rG(g) = mean(rmseMus);
 end
-r = mean(rG);
+r = mean(rG, 'omitnan');
 end
